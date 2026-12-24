@@ -17,7 +17,7 @@ export function parseCsv(text: string): string[][] {
   return rows.filter(r=>r.some(v=>v!==''))
 }
 export function csvText(headers:string[],rows:(string|number)[][]) {
-  const encode=(value:string|number)=>{let s=String(value??'');if(/^[\s]*[=+\-@]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
+  const encode=(value:string|number)=>{let s=String(value??'');if(/^[\s]*[=+\-@]/.test(s)&&!/^-[0-9]+(?:\.[0-9]+)?$/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
   return '\uFEFF'+[headers,...rows].map(r=>r.map(encode).join(',')).join('\r\n')
 }
 export function downloadCsv(filename:string,headers:string[],rows:(string|number)[][]){

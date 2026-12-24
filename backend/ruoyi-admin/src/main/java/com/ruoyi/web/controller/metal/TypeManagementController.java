@@ -4,6 +4,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import com.ruoyi.common.annotation.Log;
 import com.ruoyi.common.enums.BusinessType;
 import com.ruoyi.common.core.domain.AjaxResult;
@@ -24,4 +26,8 @@ public class TypeManagementController {
     public AjaxResult edit(@PathVariable String kind,@PathVariable @Positive Long id,@Valid @RequestBody TypeManagementService.Write input){return AjaxResult.success(service.edit(kind,id,input));}
     @PostMapping("/{kind}/batch-delete") @Log(title="删除类型",businessType=BusinessType.DELETE)
     public AjaxResult remove(@PathVariable String kind,@Valid @RequestBody TypeManagementService.Delete input){service.remove(kind,input);return AjaxResult.success();}
+    @ExceptionHandler(DuplicateKeyException.class)
+    public AjaxResult duplicateType(){return AjaxResult.error(409,"当前工厂已存在同名类型");}
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public AjaxResult referencedType(){return AjaxResult.error(409,"类型已被引用，本次未删除任何记录");}
 }

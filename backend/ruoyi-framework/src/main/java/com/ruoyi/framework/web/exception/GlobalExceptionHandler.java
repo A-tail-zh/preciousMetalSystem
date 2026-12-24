@@ -14,12 +14,10 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import com.ruoyi.common.constant.HttpStatus;
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.common.core.text.Convert;
 import com.ruoyi.common.exception.DemoModeException;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.exception.user.UserException;
 import com.ruoyi.common.utils.StringUtils;
-import com.ruoyi.common.utils.html.EscapeUtil;
 
 /**
  * 全局异常处理器
@@ -29,6 +27,7 @@ import com.ruoyi.common.utils.html.EscapeUtil;
 @RestControllerAdvice
 public class GlobalExceptionHandler
 {
+    private static final int MYSQL_LOCK_NOWAIT = 3572;
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
@@ -83,12 +82,7 @@ public class GlobalExceptionHandler
     public AjaxResult handleMethodArgumentTypeMismatchException(MethodArgumentTypeMismatchException e, HttpServletRequest request)
     {
         String requestURI = request.getRequestURI();
-        String value = Convert.toStr(e.getValue());
-        if (StringUtils.isNotEmpty(value))
-        {
-            value = EscapeUtil.clean(value);
-        }
-        log.error("请求参数类型不匹配'{}',发生系统异常.", requestURI, e);
+        log.warn("请求地址'{}'的参数'{}'格式不正确", requestURI, e.getName());
         return InputValidationErrors.response(java.util.List.of(InputValidationErrors.field(e.getName(),"TypeMismatch",InputValidationErrors.label(e.getName())+"格式不正确")));
     }
 
@@ -102,6 +96,11 @@ public class GlobalExceptionHandler
     /**
      * 数据库外键等完整性约束，避免落到通用“联系管理员”提示。
      */
+    @ExceptionHandler(org.springframework.dao.DuplicateKeyException.class)
+    public AjaxResult handleDuplicateKey(org.springframework.dao.DuplicateKeyException error) {
+        return AjaxResult.error("编号、编码或名称已存在");
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public AjaxResult handleDataIntegrityViolation(DataIntegrityViolationException e, HttpServletRequest request)
     {
@@ -113,6 +112,14 @@ public class GlobalExceptionHandler
         if (cause.contains("foreign key") || cause.contains("Cannot delete or update a parent row"))
             return AjaxResult.error(HttpStatus.CONFLICT, "资料仍被其他业务引用，不能删除");
         return AjaxResult.error("系统处理失败，请稍后重试或联系管理员");
+    }
+
+    @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+    public AjaxResult handleDataAccess(org.springframework.dao.DataAccessException error, HttpServletRequest request) {
+        if (error.getMostSpecificCause() instanceof java.sql.SQLException sql && sql.getErrorCode() == MYSQL_LOCK_NOWAIT) {
+            return AjaxResult.error(HttpStatus.CONFLICT, "关联记录正在处理中，请稍后重试");
+        }
+        return handleRuntimeException(error, request);
     }
 
     /**

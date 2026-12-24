@@ -34,7 +34,7 @@ async function fixture(page:Page,baseURL:string,count=1,failFirst=false,multiple
 
 test('flow summary shows the product before its confirmed and planned quantities',async({page,baseURL})=>{
  const {flow}=await fixture(page,baseURL!)
- await expect(flow.locator('.el-descriptions tr').filter({hasText:'生产产品'})).toHaveText(/客户联系方式\s*生产产品金环生产个数已确认 0 件 \/ 计划 100 件/)
+ await expect(flow.locator('.el-descriptions tr').filter({hasText:'生产产品'})).toHaveText(/生产产品金环生产个数已确认 0 件 \/ 计划 100 件/)
 })
 
 test('flow summary matches each product and updates the confirmed count on refresh',async({page,baseURL})=>{

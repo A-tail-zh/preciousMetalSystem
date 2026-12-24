@@ -8,7 +8,7 @@ async function setup(page:Page,staff=false){
   if(path==='/getInfo')r={code:200,user:{userId:staff?9:1,userName:'layout-review'},roles:[staff?'staff':'admin'],permissions:['metal:quote-rule:list','metal:quote-rule:edit']}
   else if(path==='/getRouters')r.data=[{path:'/metal',component:'Layout',children:[{path:'quote-rule',component:'metal/quote-rule/index',meta:{noCache:true}}]}]
   else if(path==='/metal/options/factories'){
-   state.factoryRequests++;const gate=state.optionGate;state.optionGate=undefined
+   state.factoryRequests++;const gate=state.staff?undefined:state.optionGate
    r=state.factoryFailure?{code:500,msg:'工厂加载失败'}:{code:200,data:state.staff?[{id:'22',name:'本人工厂'}]:[{id:'11',name:'工厂甲'},{id:'22',name:'工厂乙'}]};if(gate)await gate.promise
   }else if(path==='/metal/volume-rule'){
    if(req.method()==='PUT'){writes.push({path,factoryId:url.searchParams.get('factoryId'),body:req.postDataJSON()});const gate=state.saveGate;state.saveGate=undefined;if(gate)await gate.promise}
@@ -33,6 +33,6 @@ test('saving public parameters prevents changing factory',async({page})=>{const 
 test('account change discards old factory options and selects the staff factory',async({page})=>{const s=await setup(page);await choose(page,'工厂甲');await expect(page.getByLabel('π值',{exact:true})).toHaveValue('3.14');s.state.staff=true;await page.evaluate(async()=>{const path='/src/store/modules/user.ts';const {default:useUser}=await import(path);useUser().id='9'});await expect(page.getByRole('textbox',{name:'所属工厂',exact:true})).toHaveValue('本人工厂');await expect(page.getByLabel('π值',{exact:true})).toHaveValue('3.20');await expect(page.getByRole('combobox',{name:'所属工厂',exact:true})).toHaveCount(0)})
 
 test('late admin factory options cannot overwrite a new staff account',async({page})=>{
- const s=await setup(page),gate=deferred();s.state.optionGate=gate;const before=s.state.factoryRequests;await page.reload();await expect.poll(()=>s.state.factoryRequests).toBeGreaterThan(before);await expect(page.getByRole('combobox',{name:'所属工厂',exact:true})).toBeDisabled();s.state.staff=true
+ const s=await setup(page),gate=deferred();await expect(page.getByRole('combobox',{name:'所属工厂',exact:true})).toBeEnabled();await expect.poll(()=>s.state.factoryRequests).toBeGreaterThan(0);s.state.optionGate=gate;const before=s.state.factoryRequests;await page.reload();await expect.poll(()=>s.state.factoryRequests).toBeGreaterThan(before);await expect(page.getByRole('combobox',{name:'所属工厂',exact:true})).toBeDisabled();s.state.staff=true
  await page.evaluate(async()=>{const path='/src/store/modules/user.ts';const {default:useUser}=await import(path);useUser().id='9'});await expect(page.getByRole('textbox',{name:'所属工厂',exact:true})).toHaveValue('本人工厂');gate.resolve();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(null)))));await expect(page.getByRole('textbox',{name:'所属工厂',exact:true})).toHaveValue('本人工厂');await expect(page.getByLabel('π值',{exact:true})).toHaveValue('3.20');expect(s.reads.every(r=>r.endsWith('factoryId=22'))).toBe(true)
 })

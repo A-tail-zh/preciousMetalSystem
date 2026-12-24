@@ -23,11 +23,11 @@ public class ProductDimensionImage {
     public static final String TAPERED = "铱坩埚梯形";
     private record Template(BufferedImage image, java.util.List<Field> fields) {}
     private final Map<String,Template> templates;
-    public ProductDimensionImage() {
+    public ProductDimensionImage() throws IOException {
         templates=Map.of(CATEGORY,load(CATEGORY,"iridium-crucible-curved-bottom"),SOLID_ROD,load(SOLID_ROD,"iridium-rod-solid"),HOLLOW_ROD,load(HOLLOW_ROD,"iridium-rod-hollow"),RING,load(RING,"iridium-ring"),FLAT_BOTTOM,load(FLAT_BOTTOM,"iridium-crucible-flat-bottom"),TAPERED,load(TAPERED,"iridium-crucible-tapered"));
     }
     public static boolean supports(Object category) { return CATEGORY.equals(category)||SOLID_ROD.equals(category)||HOLLOW_ROD.equals(category)||RING.equals(category)||FLAT_BOTTOM.equals(category)||TAPERED.equals(category); }
-    private Template load(String category,String name) {
+    private Template load(String category,String name) throws IOException {
         String base = "/templates/product-images/"+name;
         var fields = new ArrayList<Field>();
         try (var png = getClass().getResourceAsStream(base + ".png");
@@ -44,22 +44,20 @@ public class ProductDimensionImage {
             }
             if (!fields.stream().map(Field::key).toList().equals(ProductService.DIMENSIONS.get(category))) throw new IOException("Template fields mismatch");
             return new Template(template,java.util.List.copyOf(fields));
-        } catch (IOException | RuntimeException e) { throw new IllegalStateException("产品尺寸模板加载失败",e); }
+        }
     }
-    public byte[] render(String category, Map<?,?> dimensions) {
+    public byte[] render(String category, Map<?,?> dimensions) throws IOException {
         var selected=templates.get(category==null?"":category);
         if (selected==null) throw new ServiceException("该产品类别暂无尺寸图片模板");
         var template=selected.image();var fields=selected.fields();
         if (dimensions == null) throw new ServiceException("缺少产品尺寸");
         var values = new ArrayList<BigDecimal>();
         for (var field : fields) {
-            try {
-                Object raw = dimensions.get(field.key);
-                if (raw == null || raw.toString().length() > 32) throw new IllegalArgumentException();
-                var value = new BigDecimal(raw.toString());
-                if (value.signum() <= 0 || value.scale() > 6 || value.precision() - value.scale() > 14) throw new IllegalArgumentException();
-                values.add(value);
-            } catch (RuntimeException e) { throw new ServiceException("尺寸无效：" + field.key); }
+            Object raw=dimensions.get(field.key);
+            if(raw==null||raw.toString().length()>32||!raw.toString().matches("[0-9]+(\\.[0-9]{1,6})?"))throw new ServiceException("尺寸无效："+field.key);
+            var value=new BigDecimal(raw.toString());
+            if(value.signum()<=0||value.scale()>6||value.precision()-value.scale()>14)throw new ServiceException("尺寸无效："+field.key);
+            values.add(value);
         }
         if ((HOLLOW_ROD.equals(category)||RING.equals(category)) && values.get(0).compareTo(values.get(1))<=0) throw new ServiceException("外径必须大于内径");
         var image = new BufferedImage(template.getWidth(),template.getHeight(),BufferedImage.TYPE_INT_RGB);
@@ -79,6 +77,6 @@ public class ProductDimensionImage {
         try (var output=new ByteArrayOutputStream()) {
             if (!ImageIO.write(image,"png",output)) throw new IOException("PNG encoder missing");
             return output.toByteArray();
-        } catch (IOException e) { throw new IllegalStateException("产品尺寸图片生成失败",e); }
+        }
     }
 }

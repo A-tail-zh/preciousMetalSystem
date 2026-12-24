@@ -2,7 +2,6 @@ package com.ruoyi.metal.catalog;
 
 import java.util.*;
 
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -121,12 +120,8 @@ public abstract class MasterService<T extends MasterRecord> {
         prepare(form, null);
         form.setCreateBy(SecurityUtils.getUsername());
         form.setUpdateBy(SecurityUtils.getUsername());
-        try {
-            mapper.insert(form);
-            relations(form);
-        } catch (DuplicateKeyException e) {
-            throw new ServiceException("编号、编码或名称已存在");
-        }
+        mapper.insert(form);
+        relations(form);
         return form.getId().toString();
     }
 
@@ -144,12 +139,8 @@ public abstract class MasterService<T extends MasterRecord> {
         if (!previous.getVersion().equals(form.getVersion())) throw new ServiceException("数据已被修改，请刷新后重试");
         prepare(form, previous);
         form.setUpdateBy(SecurityUtils.getUsername());
-        try {
-            if (mapper.update(form) != 1) throw new ServiceException("数据已被修改，请刷新后重试");
-            relations(form);
-        } catch (DuplicateKeyException e) {
-            throw new ServiceException("编号、编码或名称已存在");
-        }
+        if (mapper.update(form) != 1) throw new ServiceException("数据已被修改，请刷新后重试");
+        relations(form);
     }
 
     @Transactional(rollbackFor = Exception.class)

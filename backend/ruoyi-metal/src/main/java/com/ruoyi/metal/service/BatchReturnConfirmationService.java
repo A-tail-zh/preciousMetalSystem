@@ -1,9 +1,11 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.util.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import com.alibaba.fastjson2.JSON;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -27,7 +29,7 @@ public class BatchReturnConfirmationService {
  private void permit(String permission){if(!scope.isAdmin()&&!SecurityUtils.hasPermi(permission))throw new ServiceException("没有此操作权限",403);}
  private Map<String,Object> batch(long id,boolean lock){var b=one("SELECT b.*,w.order_no,w.customer,s.process_name FROM metal_process_batch b JOIN metal_work_order w ON w.work_order_id=b.work_order_id AND w.del_flag='0' JOIN metal_work_order_step s ON s.item_id=b.item_id AND s.process_id=b.process_id WHERE b.batch_id=?"+(lock?" FOR UPDATE":""),id);scope.check(n(b.get("factory_id")));return b;}
  private Map<String,Object> output(long id){return one("SELECT COUNT(DISTINCT "+BatchOutputQueries.actionKey("o")+") output_count,COALESCE(SUM(l.quantity),0) output_quantity,COALESCE(SUM(l.net_weight),0) output_weight FROM metal_warehouse_order o JOIN metal_warehouse_order_line l ON l.order_id=o.order_id WHERE o.batch_id=? AND o.status='POSTED' AND o.type IN ('SEMI_IN','FINISHED_IN','RAW_PROCESS_IN')",id);}
- private static String hash(Object value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.toJSONString(value).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
+ private static String hash(Object value){return DigestUtils.sha256Hex(JSON.toJSONString(value).getBytes(StandardCharsets.UTF_8));}
  private Map<String,Object> result(long id){var b=batch(id,false);var out=output(id);var result=new LinkedHashMap<String,Object>();result.put("batchId",Long.toString(id));result.put("factoryId",b.get("factory_id").toString());result.put("workOrderId",b.get("work_order_id").toString());result.put("itemId",b.get("item_id").toString());result.put("processId",b.get("process_id").toString());result.put("batchNo",b.get("batch_no"));result.put("orderNo",b.get("order_no"));result.put("processName",b.get("process_name"));result.put("customer",b.get("customer"));result.put("version",b.get("version"));result.put("status",b.get("status"));result.put("completionPolicy",b.get("completion_policy"));result.put("plannedQuantity",b.get("planned_quantity"));result.put("measurementMode",b.get("measurement_mode"));result.put("completedQuantity",SemiMeasurementRules.weight(b)?null:out.get("output_quantity"));result.put("outputCount",out.get("output_count"));result.put("outputWeight",new BigDecimal(out.get("output_weight").toString()).setScale(6).toPlainString());
   var confirmations=jdbc.queryForList("SELECT confirmation_id,mode,status,actor_id,reason,create_time FROM metal_batch_return_confirmation WHERE batch_id=?",id);
   result.put("phase",BatchCompletionRules.POLICY.equals(b.get("completion_policy"))?BatchCompletionRules.phase(b.get("status").toString(),n(out.get("output_count")),!confirmations.isEmpty()):"LEGACY");

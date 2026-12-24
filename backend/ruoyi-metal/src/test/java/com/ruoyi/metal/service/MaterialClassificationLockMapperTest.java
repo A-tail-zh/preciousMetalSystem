@@ -2,6 +2,7 @@ package com.ruoyi.metal.service;
 
 import java.sql.Connection;
 import java.util.List;
+import java.util.Map;
 import com.ruoyi.metal.catalog.ListQuery;
 import com.ruoyi.metal.catalog.MaterialRecord;
 import com.ruoyi.metal.mapper.MaterialMapper;
@@ -34,7 +35,7 @@ class MaterialClassificationLockMapperTest {
         execute("CREATE TEMPORARY TABLE metal_type(metal_type_id BIGINT PRIMARY KEY,name VARCHAR(100))");
         execute("CREATE TEMPORARY TABLE metal_material(material_id BIGINT PRIMARY KEY,material_code VARCHAR(64),"
                 + "material_type VARCHAR(30),specification VARCHAR(200),metal_type_id BIGINT,create_by VARCHAR(64),"
-                + "create_time DATETIME,update_by VARCHAR(64),update_time DATETIME,version INT,del_flag CHAR(1),factory_id BIGINT)");
+                + "create_time DATETIME,update_by VARCHAR(64),update_time DATETIME,version INT,del_flag CHAR(1),factory_id BIGINT,material_name VARCHAR(100),material_form VARCHAR(20))");
         execute("CREATE TEMPORARY TABLE metal_inventory(inventory_id BIGINT,reference_id BIGINT,category VARCHAR(16),"
                 + "net_weight DECIMAL(20,6),del_flag CHAR(1))");
         execute("CREATE TEMPORARY TABLE metal_warehouse_order_line(line_id BIGINT,reference_id BIGINT,category VARCHAR(16))");
@@ -44,7 +45,7 @@ class MaterialClassificationLockMapperTest {
         execute("CREATE TEMPORARY TABLE metal_work_order(work_order_id BIGINT PRIMARY KEY,task_type VARCHAR(24),status VARCHAR(24),del_flag CHAR(1))");
         execute("CREATE TEMPORARY TABLE metal_work_order_item(item_id BIGINT PRIMARY KEY,work_order_id BIGINT,material_id BIGINT)");
         execute("INSERT INTO metal_type VALUES(1,'iridium')");
-        execute("INSERT INTO metal_material VALUES(7,'MAT7','粉料','spec',1,'tester',NOW(),'tester',NOW(),0,'0',7)");
+        execute("INSERT INTO metal_material VALUES(7,'MAT7','粉料','spec',1,'tester',NOW(),'tester',NOW(),0,'0',7,'测试粉料','POWDER')");
         var config = new Configuration(new Environment("material-classification-lock",
                 new JdbcTransactionFactory(), new SingleConnectionDataSource(connection, true)));
         try (var xml = getClass().getResourceAsStream("/mapper/metal/MaterialMapper.xml")) {
@@ -53,6 +54,21 @@ class MaterialClassificationLockMapperTest {
         }
         session = new SqlSessionFactoryBuilder().build(config).openSession(connection);
         mapper = session.getMapper(MaterialMapper.class);
+    }
+
+    @Test
+    void paginationCountUsesFactoryAndSearchFiltersWithoutLoadingReferenceData() throws Exception {
+        execute("INSERT INTO metal_material(material_id,material_code,factory_id,del_flag) VALUES"
+                + "(8,'MAT8',7,'0'),(9,'MAT7',8,'0'),(10,'MAT7',7,'2')");
+        var query = new ListQuery();
+        query.setFactoryId(7L);
+        query.setCode("MAT7");
+        var params = Map.of("factoryId", 7L, "q", query);
+        String statement = MaterialMapper.class.getName() + ".listFiltered_COUNT";
+        Long count = session.selectOne(statement, params);
+        assertEquals(1L, count.longValue());
+        assertFalse(session.getConfiguration().getMappedStatement(statement)
+                .getBoundSql(params).getSql().contains("metal_product_process"));
     }
 
     @AfterEach void cleanup() throws Exception {

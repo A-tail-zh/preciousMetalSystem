@@ -156,7 +156,7 @@ public class StorageConfigurationService {
     }
 
     private Map<String, Object> validateProcess(Long recordId, long factory, Integer typeId, Map<String, Object> input) {
-        String semantic = ProcessTypeService.semantic(jdbc, typeId, factory);
+        String semantic = typeId == null ? "NORMAL" : ProcessTypeService.semantic(jdbc, typeId, factory);
         if (input.get("semanticCode") != null && !semantic.equals(input.get("semanticCode")))
             throw new ServiceException("工序类型与处理规则不一致，请刷新后重新选择", 409);
         if (recordId != null) {
@@ -177,7 +177,7 @@ public class StorageConfigurationService {
             clean.put("measurementMode", mode);
         } else if (kind.equals("process")) {
             var process = master(kind, recordId, f, true);
-            return validateProcess(recordId, f, ((Number) process.get("process_type")).intValue(), input);
+            return validateProcess(recordId, f, process.get("process_type") instanceof Number type ? type.intValue() : null, input);
         } else {
             var route = maps(input.get("steps"));
             if (route.isEmpty() || route.size() > 100) throw new ServiceException("请配置1至100道工序", 400);
@@ -214,8 +214,6 @@ public class StorageConfigurationService {
                     step.put("outputMaterialId", null);
                     step.put("outputForm", null);
                 }
-                if ("WEIGHT".equals(step.get("measurementMode")) && "G_PER_PIECE".equals(step.get("lossUnit")))
-                    throw new ServiceException("按重量管理须先重新配置损耗百分比", 400);
             }
             ProductionRoutePolicy.validate(route);
             clean.put("steps", route);
@@ -279,13 +277,6 @@ public class StorageConfigurationService {
     }
 
     static Long id(Object value) {
-        if (value == null || value.toString().isBlank()) return null;
-        try {
-            long id = Long.parseLong(value.toString());
-            if (id <= 0) throw new NumberFormatException();
-            return id;
-        } catch (Exception e) {
-            throw new ServiceException("标识无效", 400);
-        }
+        return StorageSupport.optionalId(value);
     }
 }

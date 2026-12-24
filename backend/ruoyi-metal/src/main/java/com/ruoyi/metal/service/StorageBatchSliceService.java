@@ -55,7 +55,10 @@ public final class StorageBatchSliceService {
         reservations.protectSlice(factory,stock,slice,null,dec(current.get("weight")),id(current.get("quantity")),weight,quantity);
         reservations.protectSlice(factory,stock,slice,owner,dec(own.get("weight")),id(own.get("quantity")),weight,quantity);
         if(dec(current.get("weight")).add(weight).signum()<0||id(current.get("quantity"))+quantity<0||dec(own.get("weight")).add(weight).signum()<0||id(own.get("quantity"))+quantity<0)throw fail("所选批次份额的实物或料权不足");
-        if(!"REVERSAL".equals(reason))new ProductionBatchMaterialService(jdbc).consumeSlice(factory,event,slice,owner,weight,quantity,reason);
+        // Production receipts record their source allocation after the new slice is posted.
+        if (current.get("batch_id") != null && !"REVERSAL".equals(reason) && !"RECEIPT".equals(reason)) {
+            new ProductionBatchMaterialService(jdbc).consumeSlice(factory,event,slice,owner,weight,quantity,reason);
+        }
         jdbc.update("UPDATE metal_storage_batch_slice SET weight=weight+?,quantity=quantity+?,version=version+1,update_time=NOW() WHERE factory_id=? AND id=?",weight,quantity,factory,slice);
         jdbc.update("UPDATE metal_storage_batch_slice_owner SET weight=weight+?,quantity=quantity+? WHERE factory_id=? AND stock_slice_id=? AND owner_id=?",weight,quantity,factory,slice,owner);
         jdbc.update("INSERT INTO metal_storage_batch_slice_entry(event_id,factory_id,stock_id,stock_slice_id,owner_id,weight_delta,quantity_delta,reason) VALUES(?,?,?,?,?,?,?,?)",event,factory,stock,slice,owner,weight,quantity,reason);
@@ -96,7 +99,7 @@ public final class StorageBatchSliceService {
     }
     List<Map<String,Object>> options(long factory,long stock,String excluded){
         var result=new ArrayList<Map<String,Object>>();
-        for(var row:jdbc.queryForList("SELECT * FROM metal_storage_batch_slice WHERE factory_id=? AND stock_id=? AND (weight>0 OR quantity>0) ORDER BY id",factory,stock)){
+        for(var row:jdbc.queryForList("SELECT s.*,b.number AS source_batch_number FROM metal_storage_batch_slice s LEFT JOIN metal_production_batch b ON b.factory_id=s.factory_id AND b.id=s.batch_id WHERE s.factory_id=? AND s.stock_id=? AND (s.weight>0 OR s.quantity>0) ORDER BY s.id",factory,stock)){
             var out=api(row);out.put("stockSliceId",text(row.get("id")));out.put("sourceBatchId",row.get("batch_id")==null?null:text(row.get("batch_id")));out.put("sliceVersion",row.get("version"));out.put("balanceWeight",out.get("weight"));out.put("balanceQuantity",row.get("quantity"));
             reservations.sliceAvailability(out,factory,stock,id(row.get("id")),null,excluded,"weight");
             var owners=new ArrayList<Map<String,Object>>();

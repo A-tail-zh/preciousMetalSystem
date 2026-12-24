@@ -33,6 +33,21 @@
         <if test="q.endExclusive != null"> AND c.create_time &lt;#{q.endExclusive}</if>
         ORDER BY c.customer_id DESC
     </select>
+    <select id="debtBalances" resultType="com.ruoyi.metal.catalog.CustomerRecord$DebtMaterial">
+        SELECT d.debtor_id AS customerId, MAX(d.identity_snapshot->>'$.name') AS name,
+               MAX(d.identity_snapshot->>'$.code') AS code, MAX(d.identity_snapshot->>'$.specification') AS specification,
+               MAX(d.identity_snapshot->>'$.purity') AS purity,
+               COALESCE(MAX(d.identity_snapshot->>'$.processName'), MAX(d.identity_snapshot->>'$.form'), MAX(d.category)) AS stage,
+               d.measurement_mode AS mode, SUM(d.remaining_weight) AS weight, SUM(d.remaining_quantity) AS pieces
+        FROM metal_storage_debt d
+        JOIN metal_storage_event e ON e.id = d.event_id AND e.factory_id = d.factory_id
+        WHERE d.factory_id = #{factoryId} AND d.creditor_id = 0 AND e.reversed_by IS NULL
+          AND (d.remaining_weight &gt; 0 OR d.remaining_quantity &gt; 0)
+          AND d.debtor_id IN
+          <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        GROUP BY d.debtor_id, d.identity_key, d.measurement_mode
+        ORDER BY d.debtor_id, name, code, d.identity_key
+    </select>
     <select id="detail" resultMap="Record"><include refid="select"/> AND c.customer_id=#{id}</select>
     <select id="lock" resultMap="Record"><include refid="select"/> AND c.customer_id=#{id} FOR UPDATE</select>
     <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="customer_id">

@@ -11,8 +11,10 @@ const menuGroups=[
 ]
 export function businessNavigation(user: NavigationUser) {
  const can=(permission:string)=>user.sessionReady&&user.permissions.some(p=>p==='*:*:*'||p===permission)
+ const reviewPermission=['metal:warehouse-order:receive','metal:warehouse-order:accept','metal:storage-review:manage'].find(can)
  return menuGroups.map(group=>({...group,
   items:group.items.filter(item=>can(item.permission)&&(group.key!=='logs'||item.title==='操作日志'||String(user.id)==='1')),
-  entry:undefined as NavigationItem|undefined
+  entry:group.key==='warehouse' && reviewPermission && !can('metal:warehouse-order:list')
+   ? {title:'我的复验',to:'/metal/my-reviews',permission:reviewPermission} : undefined as NavigationItem|undefined
  })).filter(group=>group.items.length||group.entry)
 }

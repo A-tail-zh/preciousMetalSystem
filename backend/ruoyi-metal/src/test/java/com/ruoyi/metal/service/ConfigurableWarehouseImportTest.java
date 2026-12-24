@@ -47,7 +47,7 @@ class ConfigurableWarehouseImportTest {
             when(jdbc.queryForObject(anyString(),eq(String.class),any(Object[].class))).thenReturn(rawTask?"{}":snapshot);
             service=new WarehouseImportService(jdbc,mock(FactoryScope.class));
         }
-        List<Map<String,Object>> preview(String type,Line...lines){return service.inspect(new WarehouseImportService.Input(1L,2L,type,8L,9L,10L,List.of(lines),Map.of(),20L));}
+        List<Map<String,Object>> preview(String type,Line...lines){return service.preview(new WarehouseImportService.Input(1L,2L,type,8L,9L,10L,List.of(lines),Map.of(),20L), false, WarehouseImportReader::read);}
     }
     private Line output(long q,Long reference){return new Line(null,null,"RAW",3L,null,BigDecimal.ONE,q,null,null,null,null,null,null,null,null,null,null,reference);}
     private Line returned(long q,String weight){return new Line(null,500L,"RAW",null,null,new BigDecimal(weight),q,null,null,null,null,null,null);}
@@ -107,7 +107,7 @@ class ConfigurableWarehouseImportTest {
             var weight=new Line(201L,null,null,null,null,BigDecimal.ONE,0L,null,null,null,null,null,null);
             var service=new WarehouseImportService(f.jdbc,mock(FactoryScope.class));
             var input=new WarehouseImportService.Input(1L,2L,"PRODUCTION_OUT",8L,9L,10L,List.of(piece,weight),Map.of(),20L);
-            assertTrue(assertThrows(ServiceException.class,()->service.inspect(input)).getMessage().contains("分批"));
+            assertTrue(assertThrows(ServiceException.class,()->service.preview(input, false, WarehouseImportReader::read)).getMessage().contains("分批"));
         }
     }
     @Test void contiguousPieceRawOutputUsesNetIssuedQuantityAndWeightInputAllowsRebuildingPieces(){

@@ -6,7 +6,7 @@ import jakarta.validation.constraints.*;
 import com.fasterxml.jackson.annotation.JsonFormat;
 
 /**
- * 产品工序及理论损耗数据模型，承载业务字段及适用的参数校验规则。
+ * 产品工序及合同约定加工损耗数据模型，承载业务字段及适用的参数校验规则。
  */
 public class ProductStep {
     @NotNull
@@ -18,7 +18,7 @@ public class ProductStep {
     @Digits(integer = 14, fraction = 6)
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private BigDecimal loss;
-    @Pattern(regexp="G_PER_PIECE|PERCENT",message="理论损耗单位无效")
+    @NotNull @Pattern(regexp="PERCENT",message="合同约定加工损耗单位无效")
     private String lossUnit="PERCENT";
     public String getLossUnit(){return lossUnit;}
     public void setLossUnit(String value){lossUnit=value;}

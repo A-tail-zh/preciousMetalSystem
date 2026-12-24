@@ -1,6 +1,9 @@
 package com.ruoyi.metal.catalog;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import java.math.BigDecimal;
+import java.util.List;
 import jakarta.validation.constraints.*;
 
 public class CustomerRecord extends MasterRecord {
@@ -12,6 +15,15 @@ public class CustomerRecord extends MasterRecord {
     @Size(max = 100) private String department;
     @Positive @JsonFormat(shape = JsonFormat.Shape.STRING) private Long factoryId;
     private String factoryName;
+    public record DebtMaterial(Long customerId, String name, String code, String specification, String purity,
+            String stage, String mode, @JsonFormat(shape = JsonFormat.Shape.STRING) BigDecimal weight,
+            @JsonFormat(shape = JsonFormat.Shape.STRING) Long pieces) {}
+    public record DebtBalance(Long customerId, String weight, String pieces, List<DebtMaterial> materials) {}
+    private DebtBalance debtBalance;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public DebtBalance getDebtBalance() { return debtBalance; }
+    public void setDebtBalance(DebtBalance debtBalance) { this.debtBalance = debtBalance; }
 
     // Preserve strip() whitespace and include the browser trim() space separators and BOM.
     private static final java.util.regex.Pattern EDGE_WHITESPACE = java.util.regex.Pattern.compile("^[\\p{javaWhitespace}\\p{Zs}\\uFEFF]+|[\\p{javaWhitespace}\\p{Zs}\\uFEFF]+$");

@@ -15,6 +15,12 @@ public class MaterialRecord extends FactoryCatalogRecord {
     @Size(max=200)  private String specification;
     @JsonFormat(shape=JsonFormat.Shape.STRING)
     @Positive private Long metalTypeId;
+    @Positive @Digits(integer=14,fraction=6) private BigDecimal density;
+    @PositiveOrZero private Integer densityVersion;
+    public BigDecimal getDensity(){return density;}
+    public void setDensity(BigDecimal value){density=value;}
+    public Integer getDensityVersion(){return densityVersion;}
+    public void setDensityVersion(Integer value){densityVersion=value;}
     private String metalTypeName;
     @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
     private String materialCategory;

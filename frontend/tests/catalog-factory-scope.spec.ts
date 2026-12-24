@@ -19,7 +19,7 @@ for(const [path,label,permission]of modules){
   await expect(field).toBeDisabled();await expect(page.getByRole('button',{name:'查询',exact:true})).toBeDisabled();expect(lists).toHaveLength(0);
   await expect(page.getByText(/请先选择所属工厂，再/)).toHaveCount(0);
   await page.waitForTimeout(5500);await expect(page.getByText(/列表更新失败/)).toHaveCount(0);expect(lists).toHaveLength(0);
-  if(path==='process')await expect(page.getByRole('button',{name:'维护工序类型',exact:true})).toBeDisabled();
+  if(path==='process')await expect(page.getByRole('button',{name:'维护工序类型',exact:true})).toHaveCount(0);
   if(path==='factory')await expect(page.getByRole('button',{name:'添加',exact:true})).toBeEnabled();else await expect(page.getByRole('button',{name:'添加',exact:true})).toBeDisabled();
   await page.getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'甲厂',exact:true}).click();await expect.poll(()=>lists.at(-1)).toContain('factoryId=7');await expect(page.getByText(/列表更新失败/)).toHaveCount(0);await field.fill('旧条件');
   await page.getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'乙厂',exact:true}).click();await expect.poll(()=>lists.at(-1)).toContain('factoryId=8');await expect(field).toHaveValue('');expect(lists.at(-1)).not.toContain(encodeURIComponent('旧条件'));

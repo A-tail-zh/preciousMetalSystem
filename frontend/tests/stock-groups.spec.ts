@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test'
-import {stockGroups,splitStockGroup,groupedLines,weightText} from '../src/views/metal/storage-orders/stock-groups'
+import {returnStockGroups,stockGroups,splitStockGroup,groupedLines,weightText} from '../src/views/metal/storage-orders/stock-groups'
 const stock=(id:string,ownerId='15',overrides:any={})=>({id,factoryId:'8',warehouseId:'9',materialId:'7',category:'RAW',netWeight:'100.00',availableWeight:'100.00',measurementMode:'WEIGHT',createTime:'2026-11-11 10:00:00',identity:{code:'W001',name:'粉料',metalTypeId:'1',specification:'规格',purity:'99.00',form:'POWDER',unit:'g'},ownerships:[{ownerId,ownerName:'客户甲',companyName:'甲公司',weight:'100.00',availableWeight:'100.00'}],...overrides})
 let counter=0;const id=()=>String(++counter),line=(weight:string,quantity?:string)=>({localId:'logical',netWeight:weight,quantity,remark:'测试',grossWeight:'',impurity:'',allocations:[]})
 test('same customer and material combines batches; customer and factory ownership stay separate',()=>{
@@ -36,4 +36,13 @@ test('semi stages and production provenance do not get merged',()=>{
 test('one piece cannot be spread across multiple physical batches just to satisfy excessive weight',()=>{
  const make=(n:string)=>stock(n,'15',{category:'SEMI',productId:'20',measurementMode:'PIECE',quantity:1,ownerships:[{ownerId:'15',weight:'100.00',quantity:1}]})
  const group=stockGroups([make('1'),make('2')],'PRODUCTION_OUT')[0];expect(()=>splitStockGroup(group,line('150.00','1'),id)).toThrow('来源批次重量不足')
+})
+
+test('还库按物料和料权汇总不同批次，保留原库存供领料明细匹配',()=>{
+ const rows=[stock('1','0',{sourceBatchId:'51'}),stock('2','0',{sourceBatchId:'52'}),stock('3','15'),stock('4','0',{warehouseId:'10'})]
+ const groups=returnStockGroups(rows)
+ expect(groups).toHaveLength(3)
+ expect(groups[0].label).toContain('工厂自有')
+ expect(weightText(groups[0].weight)).toBe('200.00')
+ expect(groups[0].members.map(s=>s.id)).toEqual(['1','2'])
 })

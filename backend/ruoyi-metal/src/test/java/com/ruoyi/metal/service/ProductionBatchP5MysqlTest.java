@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Reuses the P1-P4 real transaction fixture, including its fresh-schema and port guards. */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUCTION_BATCH_P4_TEST_JDBC_URL", matches=ProductionBatchP4MysqlTest.ISOLATED_URL)
 class ProductionBatchP5MysqlTest extends ProductionBatchP4MysqlTest {
  private long reviewer=1;
  @Override Map<String,Object> document(String type,List<Map<String,Object>> lines){var body=super.document(type,lines);body.put("reviewerId",String.valueOf(reviewer));return body;}
@@ -39,38 +40,15 @@ class ProductionBatchP5MysqlTest extends ProductionBatchP4MysqlTest {
  @Test @Order(63) void powderWeightProductionKeeps30And70PlansSeparateFromZeroActualPieces(){
   login();tx.executeWithoutResult(status->{jdbc.update("UPDATE metal_production_order_step SET measurement_mode='WEIGHT',output_form='POWDER' WHERE item_id=?",ITEM);jdbc.update("UPDATE metal_material SET measurement_mode='WEIGHT',material_form='POWDER' WHERE material_id=?",MATERIAL);long parent=id(createBatch(100).get("batchId"));var children=planSplit(parent);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM metal_storage_batch_slice WHERE batch_id IS NOT NULL",Integer.class));var rawLine=line("1000.00",0);rawLine.put("materialId",String.valueOf(MATERIAL));rawLine.put("ownerId","0");rawLine.put("form","POWDER");rawLine.put("purity","99");long raw=id(StorageSupport.maps(post(document("RAW_IN",List.of(rawLine))).get("lines")).get(0).get("stockId"));for(var child:children){long batch=id(child.get("batchId"));int planned=((Number)child.get("plannedQuantity")).intValue();long e=start(batch,1);String weight=planned==30?"300.00":"700.00";issue(batch,e,raw,slice(raw,0),weight,0,0);output(batch,e,weight,0,1);close(e);assertEquals(planned,jdbc.queryForObject("SELECT planned_quantity FROM metal_production_batch WHERE id=?",Integer.class,batch));assertEquals(0,jdbc.queryForObject("SELECT SUM(quantity) FROM metal_storage_batch_slice WHERE batch_id=?",Integer.class,batch));assertEquals(new BigDecimal(weight),jdbc.queryForObject("SELECT SUM(weight) FROM metal_storage_batch_slice WHERE batch_id=?",BigDecimal.class,batch));}assertAllBalanced();status.setRollbackOnly();});
  }
- @Test @Order(64) void unmappedHistoricalProcessingIsReadableButCannotWriteOrInventItsSource(){
-  login();tx.executeWithoutResult(status->{
-   jdbc.update("INSERT INTO metal_production_execution(id,factory_id,order_id,order_item_id,order_step_id,processor_id,planned_quantity,inherited_snapshot,create_by,input_weight,output_weight,input_quantity,output_quantity) VALUES(99021,9001,9701,9801,98011,1,100,'[]',1,1000,300,100,30)");
-   var original=jdbc.queryForMap("SELECT * FROM metal_production_execution WHERE id=99021");var before=counts();
-   var flow=executions().flow(ORDER,F);var record=StorageSupport.maps(flow.get("executions")).stream().filter(e->"99021".equals(e.get("id"))).findFirst().orElseThrow();
-   assertEquals(false,record.get("batchMapped"));assertEquals(true,record.get("readOnly"));assertEquals("LEGACY_UNMAPPED",record.get("writeBlockedReasonCode"));assertEquals(false,record.get("canCancel"));assertEquals(false,record.get("canEdit"));
-   var report=executions().report(ORDER,F);var historical=StorageSupport.maps(report.get("executions")).stream().filter(e->"99021".equals(e.get("id"))).findFirst().orElseThrow();
-   assertEquals("1000.00",historical.get("inputWeight"));assertEquals("300.00",historical.get("outputWeight"));assertEquals(false,historical.get("sourceCompositionKnown"));assertNull(historical.get("customerInputWeight"));assertNull(historical.get("factoryInputWeight"));
-   var body=command();body.put("version",0);body.put("reason","history must remain readonly");body.put("physicalChecked",true);body.put("processorId","1");body.put("plannedQuantity",100);
-   for(Runnable action:List.<Runnable>of(()->executions().edit(99021,body),()->executions().close(99021,body),()->executions().cancel(99021,body),()->createBatch(100))){var failure=assertThrows(com.ruoyi.common.exception.ServiceException.class,action::run);assertEquals(409,failure.getCode());}
-   var doc=command();doc.put("type","PRODUCTION_OUT");doc.put("orderId",String.valueOf(ORDER));doc.put("executionId","99021");assertEquals(409,assertThrows(com.ruoyi.common.exception.ServiceException.class,()->executions().validateDocument(F,doc,List.of())).getCode());
-   assertEquals(before,counts());assertEquals(original,jdbc.queryForMap("SELECT * FROM metal_production_execution WHERE id=99021"));assertAllBalanced();status.setRollbackOnly();
-  });
- }
- @Test @Order(65) void closingStepOrOrderCannotBypassAnUnmappedClosedHistoricalRecord(){
-  login();tx.executeWithoutResult(status->{
-   jdbc.update("INSERT INTO metal_production_execution(id,factory_id,order_id,order_item_id,order_step_id,processor_id,planned_quantity,inherited_snapshot,create_by,status,input_weight,output_weight,input_quantity,output_quantity,loss_weight) VALUES(99022,9001,9701,9801,98011,1,100,'[]',1,'CLOSED',1000,1000,100,100,0)");
-   var before=counts();var body=command();body.put("version",jdbc.queryForObject("SELECT version FROM metal_production_order WHERE id=?",Integer.class,ORDER));
-   for(Runnable action:List.<Runnable>of(()->executions().completeStep(ORDER,98011,body),()->executions().complete(ORDER,body))){var failure=assertThrows(com.ruoyi.common.exception.ServiceException.class,action::run);assertEquals(409,failure.getCode());assertTrue(failure.getMessage().contains("历史"),failure.getMessage());}
-   assertEquals(before,counts());assertFalse(ProductionExecutionService.closed(jdbc.queryForObject("SELECT execution_closed FROM metal_production_order_step WHERE id=98011",Integer.class)));status.setRollbackOnly();
-  });
- }
-
  private Map<String,Object> autoRequest(long stock,int planned){
-  var l=line("300.00",30);l.put("stockId",String.valueOf(stock));l.put("stockSliceId",String.valueOf(slice(stock,0)));l.put("reservationLineId",UUID.randomUUID().toString());l.put("stockVersion",jdbc.queryForObject("SELECT version FROM metal_storage_stock WHERE id=?",Integer.class,stock));l.put("sliceVersion",jdbc.queryForObject("SELECT version FROM metal_storage_batch_slice WHERE id=?",Integer.class,slice(stock,0)));
-  var r=command();r.put("type","PRODUCTION_OUT");r.put("executionMode","NEW");r.put("orderId",String.valueOf(ORDER));r.put("orderItemId",String.valueOf(ITEM));r.put("orderStepId","98011");r.put("processorId","1");r.put("plannedQuantity",planned);r.put("sessionId",UUID.randomUUID().toString());r.put("reservationVersion",0);r.put("lines",List.of(l));return r;
+  var line=line("300.00",30);line.put("stockId",String.valueOf(stock));line.put("stockSliceId",String.valueOf(slice(stock,0)));line.put("reservationLineId",UUID.randomUUID().toString());line.put("stockVersion",jdbc.queryForObject("SELECT version FROM metal_storage_stock WHERE id=?",Integer.class,stock));line.put("sliceVersion",jdbc.queryForObject("SELECT version FROM metal_storage_batch_slice WHERE id=?",Integer.class,slice(stock,0)));
+  var request=command();request.put("type","PRODUCTION_OUT");request.put("executionMode","NEW");request.put("orderId",String.valueOf(ORDER));request.put("orderItemId",String.valueOf(ITEM));request.put("orderStepId","98011");request.put("processorId","1");request.put("plannedQuantity",planned);request.put("sessionId",UUID.randomUUID().toString());request.put("reservationVersion",0);request.put("lines",List.of(line));return request;
  }
- private void releaseAuto(Map<String,Object> result){var b=command();b.put("reservationVersion",result.get("version"));reservations().change(result.get("sessionId").toString(),"release",b);}
- @Test @Order(90) void warehouseIssueCreatesUnifiedBatchOnceAndCancelReleasesItsPlan(){
+ private void releaseAuto(Map<String,Object> result){var body=command();body.put("reservationVersion",result.get("version"));reservations().change(result.get("sessionId").toString(),"release",body);}
+ @Test @Order(90) void warehouseIssueCreatesOneUnplannedBatchAndCancelsItOnRelease(){
   login();tx.executeWithoutResult(status->{long stock=rawStock();var request=autoRequest(stock,30);var a=reservations().replace(request);long batch=id(a.get("batchId")),execution=id(a.get("executionId"));
    var replay=reservations().replace(request);assertEquals(a.get("batchId"),replay.get("batchId"));assertEquals(a.get("executionId"),replay.get("executionId"));assertEquals(a.get("version"),replay.get("version"));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM metal_production_batch WHERE order_item_id=?",Integer.class,ITEM));
-   assertEquals(30,jdbc.queryForObject("SELECT planned_quantity FROM metal_production_batch WHERE id=?",Integer.class,batch));assertEquals(batch,jdbc.queryForObject("SELECT batch_id FROM metal_production_execution WHERE id=?",Long.class,execution));
+   assertNull(jdbc.queryForObject("SELECT planned_quantity FROM metal_production_batch WHERE id=?",Integer.class,batch));assertEquals(batch,jdbc.queryForObject("SELECT batch_id FROM metal_production_execution WHERE id=?",Long.class,execution));
    assertEquals(BigDecimal.ZERO.setScale(2),jdbc.queryForObject("SELECT input_weight FROM metal_production_execution WHERE id=?",BigDecimal.class,execution));
    releaseAuto(a);assertEquals("CANCELLED",jdbc.queryForObject("SELECT lifecycle FROM metal_production_batch WHERE id=?",String.class,batch));assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM metal_production_execution WHERE id=?",String.class,execution));
    createBatch(100);assertAllBalanced();status.setRollbackOnly();});
@@ -81,8 +59,22 @@ class ProductionBatchP5MysqlTest extends ProductionBatchP4MysqlTest {
    var next=autoRequest(stock,100);next.put("batchId",String.valueOf(batch));next.put("executionId",String.valueOf(execution));var b=reservations().replace(next);assertEquals(a.get("batchId"),b.get("batchId"));releaseAuto(b);
    assertFalse(executions().cancelUnusedAutoExecution(F,execution,null));assertEquals("ACTIVE",jdbc.queryForObject("SELECT lifecycle FROM metal_production_batch WHERE id=?",String.class,batch));assertAllBalanced();status.setRollbackOnly();});
  }
- @Test @Order(92) void invalidAutoIssueCannotLeaveBatchPlanOrReservations(){
-  login();tx.executeWithoutResult(status->{long stock=rawStock();var before=counts();for(String invalid:List.of("later-stage","missing-plan","over-plan","closed-order")){var r=autoRequest(stock,invalid.equals("over-plan")?101:100);if(invalid.equals("later-stage"))r.put("orderStepId","98012");if(invalid.equals("missing-plan"))r.remove("plannedQuantity");if(invalid.equals("closed-order"))jdbc.update("UPDATE metal_production_order SET status='COMPLETED' WHERE id=?",ORDER);assertThrows(com.ruoyi.common.exception.ServiceException.class,()->reservations().replace(r));jdbc.update("UPDATE metal_production_order SET status='CREATED' WHERE id=?",ORDER);assertEquals(before,counts());}status.setRollbackOnly();});
+ @Test @Order(92) void invalidAutoIssueCannotLeaveBatchOrReservations(){
+  login();tx.executeWithoutResult(status->{
+   long stock=rawStock();var before=counts();
+   var nested=new org.springframework.transaction.support.TransactionTemplate(tx.getTransactionManager());
+   nested.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NESTED);
+   for(String invalid:List.of("later-stage","missing-processor","closed-order")){
+    var request=autoRequest(stock,100);
+    if(invalid.equals("later-stage"))request.put("orderStepId","98012");
+    if(invalid.equals("missing-processor"))request.remove("processorId");
+    if(invalid.equals("closed-order"))jdbc.update("UPDATE metal_production_order SET status='COMPLETED' WHERE id=?",ORDER);
+    assertThrows(com.ruoyi.common.exception.ServiceException.class,()->nested.execute(inner->reservations().replace(request)),invalid);
+    assertEquals(before,counts(),invalid);
+    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM metal_storage_reservation WHERE session_id=?",Integer.class,request.get("sessionId")));
+   }
+   status.setRollbackOnly();
+  });
  }
  @Test @Order(93) void anotherLiveSupplementPreventsAutomaticEmptyBatchCancellation(){
   login();tx.executeWithoutResult(status->{long stock=rawStock();var a=reservations().replace(autoRequest(stock,100));var next=autoRequest(stock,100);next.put("executionMode","EXISTING");next.put("batchId",a.get("batchId"));next.put("executionId",a.get("executionId"));var b=reservations().replace(next);releaseAuto(a);assertEquals("ACTIVE",jdbc.queryForObject("SELECT lifecycle FROM metal_production_batch WHERE id=?",String.class,id(a.get("batchId"))));releaseAuto(b);assertEquals("CANCELLED",jdbc.queryForObject("SELECT lifecycle FROM metal_production_batch WHERE id=?",String.class,id(a.get("batchId"))));status.setRollbackOnly();});

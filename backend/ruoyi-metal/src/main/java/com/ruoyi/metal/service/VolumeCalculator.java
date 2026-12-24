@@ -23,25 +23,17 @@ public final class VolumeCalculator {
      * 校验产品类别、尺寸及内外径关系，按对应公式计算体积。
      */
     public static BigDecimal calculate(String category, Map<String, String> dimensions, BigDecimal pi) {
-        return calculate(category,dimensions,pi,true);
-    }
-
-    static BigDecimal calculate(String category, Map<String,String> dimensions,BigDecimal pi,boolean strictInput) {
         if (!supported(category)) throw new ServiceException("该类别尚未提供计算公式");
         var fields = ProductService.DIMENSIONS.get(category);
         if (dimensions == null || !dimensions.keySet().equals(new HashSet<>(fields)))
             throw new ServiceException("请填写类别对应的全部尺寸");
         Map<String, BigDecimal> d = new HashMap<>();
         for (String field : fields) {
-            try {
-                if(strictInput&&!dimensions.get(field).matches("[0-9]+(\\.[0-9]{1,6})?"))throw new IllegalArgumentException();
-                BigDecimal v = new BigDecimal(dimensions.get(field));
-                if (v.signum() <= 0 || v.scale() > 6 || v.precision() - v.scale() > 14)
-                    throw new IllegalArgumentException();
-                d.put(field, v);
-            } catch (Exception e) {
-                throw new ServiceException("尺寸必须为正数，最多14位整数、6位小数，不支持科学计数法：" + dimensionLabel(field));
-            }
+            String raw=dimensions.get(field);
+            if(raw==null||!raw.matches("[0-9]+(\\.[0-9]{1,6})?"))throw new ServiceException("尺寸必须为正数，最多14位整数、6位小数，不支持科学计数法："+dimensionLabel(field));
+            BigDecimal value=new BigDecimal(raw);
+            if(value.signum()<=0||value.scale()>6||value.precision()-value.scale()>14)throw new ServiceException("尺寸必须为正数，最多14位整数、6位小数，不支持科学计数法："+dimensionLabel(field));
+            d.put(field,value);
         }
         if (d.containsKey("outerDiameter") && d.get("outerDiameter").compareTo(d.get("innerDiameter")) <= 0)
             throw new ServiceException("外径必须大于内径");

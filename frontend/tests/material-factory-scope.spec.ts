@@ -13,13 +13,13 @@ async function setup(page:Page,admin=true){
 async function factory(page:Page,name:string){await page.getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown');await page.getByRole('option',{name,exact:true}).click()}
 test('admin must select factory; changing factory clears all filters and queries only the selected factory',async({page})=>{
  const lists=await setup(page);const toolbar=page.getByRole('search');
- for(const name of ['物料编码','物料类型名称','物料分类','规格型号','金属类型'])await expect(toolbar.getByLabel(name,{exact:true})).toBeDisabled();
+ for(const name of ['物料编码','物料名称','材料形态','规格型号','金属类型'])await expect(toolbar.getByLabel(name,{exact:true})).toBeDisabled();
  await expect(page.getByRole('button',{name:'添加',exact:true})).toBeDisabled();expect(lists).toHaveLength(0);
  await factory(page,'甲厂');await expect.poll(()=>lists.length).toBeGreaterThan(0);expect(lists.every(x=>x.includes('factoryId=7'))).toBe(true);
  await toolbar.getByLabel('物料编码',{exact:true}).fill('CODE');await toolbar.getByLabel('规格型号',{exact:true}).fill('SPEC');
- await toolbar.getByRole('combobox',{name:'物料分类',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'粉料',exact:true}).click();
+ await toolbar.getByRole('combobox',{name:'材料形态',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'粉状',exact:true}).click();
  await factory(page,'乙厂');await expect.poll(()=>lists.at(-1)).toContain('factoryId=8');
- for(const name of ['物料编码','物料类型名称','物料分类','规格型号','金属类型'])await expect(toolbar.getByLabel(name,{exact:true})).toHaveValue('');
+ for(const name of ['物料编码','物料名称','材料形态','规格型号','金属类型'])await expect(toolbar.getByLabel(name,{exact:true})).toHaveValue('');
  expect(lists.at(-1)).not.toContain('CODE');await page.getByRole('button',{name:'重置',exact:true}).click();await expect(page.getByRole('button',{name:'查询',exact:true})).toBeDisabled();await expect(page.getByText('厂内物料',{exact:true})).toHaveCount(0)
 })
 test('ordinary user uses fixed factory and reset retains it',async({page})=>{

@@ -14,7 +14,7 @@ public class InboundSubmissionController {
  private final InboundSubmissionService service;private final WarehouseWorkflowService workflow;
  public InboundSubmissionController(InboundSubmissionService service,WarehouseWorkflowService workflow){this.service=service;this.workflow=workflow;}
  @PostMapping @PreAuthorize("@ss.hasPermi('metal:warehouse-order:add')") @Log(title="多仓入库",businessType=BusinessType.INSERT)
- public AjaxResult submit(@Valid @RequestBody Request request){try{return AjaxResult.success(service.hasRequest(request.requestId())||!"RAW_IN".equals(request.type())&&workflow.legacyBatch(request.batchId(),request.itemId(),request.processId())?service.submit(request):workflow.inbound(request));}catch(com.ruoyi.metal.service.InboundGroupException e){return AjaxResult.error(e.getMessage()).put("fieldErrors",java.util.List.of(java.util.Map.of("field","groups["+e.getIndex()+"].lines","message",e.getMessage(),"code","INVALID_GROUP")));}}
+ public AjaxResult submit(@Valid @RequestBody Request request){try{return AjaxResult.success(service.hasRequest(request.requestId())?service.submit(request):workflow.inbound(request,WarehouseImportController::read));}catch(com.ruoyi.metal.service.InboundGroupException e){return AjaxResult.error(e.getMessage()).put("fieldErrors",java.util.List.of(java.util.Map.of("field","groups["+e.getIndex()+"].lines","message",e.getMessage(),"code","INVALID_GROUP")));}}
  @GetMapping("/{id}") @PreAuthorize("@ss.hasPermi('metal:warehouse-order:query')")
  public AjaxResult detail(@PathVariable @Positive long id){return AjaxResult.success(service.detail(id));}
 }

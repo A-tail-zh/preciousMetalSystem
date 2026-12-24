@@ -28,9 +28,18 @@ public final class SemiMeasurementRules {
         return v;
     }
 
+    static String weightError(BigDecimal available, BigDecimal requested) {
+        if (requested == null || requested.signum() <= 0 || requested.scale() > 6 || requested.compareTo(available) > 0) {
+            return "净重须大于0、最多6位小数且不能超过可用净重";
+        }
+        return null;
+    }
+
     public static void requireWeight(BigDecimal available, BigDecimal requested) {
-        if (requested == null || requested.signum() <= 0 || requested.scale() > 6 || requested.compareTo(available) > 0)
-            throw new ServiceException("净重须大于0、最多6位小数且不能超过可用净重");
+        String error = weightError(available, requested);
+        if (error != null) {
+            throw new ServiceException(error);
+        }
     }
 
     public static void requireIntermediateInput(long sequence, BigDecimal semi) {

@@ -10,7 +10,8 @@ import com.ruoyi.common.exception.ServiceException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProductHistoricalImagePrecisionTest {
-    private final ProductDimensionImage images = new ProductDimensionImage();
+    private final ProductDimensionImage images;
+    ProductHistoricalImagePrecisionTest() throws java.io.IOException { images=new ProductDimensionImage(); }
 
     @Test void legacyRingCanRenderWhenValidDiametersRoundToTheSameText() throws Exception {
         var dimensions = Map.of("outerDiameter", "1.004", "innerDiameter", "1.003", "height", "1");
@@ -24,7 +25,7 @@ class ProductHistoricalImagePrecisionTest {
         assertNotNull(ImageIO.read(new ByteArrayInputStream(images.render("铱杆空心", dimensions))));
     }
 
-    @Test void trueEqualAndInvertedDiametersRemainInvalid() {
+    @Test void trueEqualAndInvertedDiametersRemainInvalid() throws java.io.IOException {
         for (String category : new String[]{"铱环", "铱杆空心"})
             for (String outer : new String[]{"1.003", "1.002"})
                 assertThrows(ServiceException.class, () -> images.render(category,
@@ -32,7 +33,7 @@ class ProductHistoricalImagePrecisionTest {
                         "铱环".equals(category) ? "height" : "length", "1")));
     }
 
-    @Test void pictureTextStillUsesTwoDecimalPlaces() {
+    @Test void pictureTextStillUsesTwoDecimalPlaces() throws java.io.IOException {
         assertArrayEquals(
             images.render("铱环", Map.of("outerDiameter", "1.006", "innerDiameter", "1.003", "height", "1")),
             images.render("铱环", Map.of("outerDiameter", "1.007", "innerDiameter", "1.004", "height", "1")));

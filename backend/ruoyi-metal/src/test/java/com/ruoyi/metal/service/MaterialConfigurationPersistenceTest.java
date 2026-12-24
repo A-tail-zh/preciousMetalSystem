@@ -25,9 +25,8 @@ class MaterialConfigurationPersistenceTest {
 
     private MaterialRecord form() {
         when(scope.resolveFactory(7L)).thenReturn(7L);
-        when(jdbc.queryForList(contains("FROM metal_material_type"),eq(String.class),eq(7L),anyString())).thenReturn(List.of("粉料"));
         when(jdbc.queryForList(contains("FROM metal_type WHERE"),eq(1L))).thenReturn(List.of(Map.of("metal_type_id",1L)));
-        var row=new MaterialRecord();row.setFactoryId(7L);row.setCode("M1");row.setMaterialType("粉料");row.setMetalTypeId(1L);
+        var row=new MaterialRecord();row.setFactoryId(7L);row.setCode("M1");row.setName("粉料");row.setMetalTypeId(1L);
         return row;
     }
 
@@ -36,7 +35,7 @@ class MaterialConfigurationPersistenceTest {
         when(mapper.detail(21L)).thenReturn(row);when(mapper.lock(21L)).thenReturn(row);when(mapper.update(any())).thenReturn(1);
         var saved=new HashMap<String,Object>();saved.put("material_form",shape);saved.put("measurement_mode",mode);
         when(jdbc.queryForList(startsWith("SELECT * FROM metal_material"),eq(21L),eq(7L))).thenReturn(List.of(saved));
-        when(jdbc.queryForObject(contains("FROM metal_storage_stock"),eq(Integer.class),eq(21L))).thenReturn(stocks);
+        when(jdbc.queryForList(contains("FROM metal_storage_stock"),eq(21L))).thenReturn(stocks>0?List.of(Map.of("id",11L)):List.of());
     }
 
     @ParameterizedTest @ValueSource(strings={"POWDER:WEIGHT","METAL:WEIGHT","METAL:PIECE","UNTREATED:WEIGHT","UNTREATED:PIECE"})

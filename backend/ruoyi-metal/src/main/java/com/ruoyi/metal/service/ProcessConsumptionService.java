@@ -190,11 +190,15 @@ public class ProcessConsumptionService {
         out.put("lossRateGroups",bases.stream().map(basis->{var rows=settledRows.stream().filter(b->basis.equals(Objects.toString(b.get("lossRateBasis"),"NET_INPUT"))).toList();BigDecimal total=rows.stream().map(b->dec(b.getOrDefault("acceptedDenominatorWeight",b.getOrDefault("lossRateDenominatorWeight",b.get("netInputWeight"))))).reduce(BigDecimal.ZERO,BigDecimal::add),totalLoss=rows.stream().map(b->dec(b.get("settledLossWeight"))).reduce(BigDecimal.ZERO,BigDecimal::add);var group=new LinkedHashMap<String,Object>();group.put("lossRateBasis",basis);group.put("lossRateDenominatorWeight",weight(total));group.put("lossWeight",weight(totalLoss));group.put("lossRatePercent",ReportMetrics.percentage(totalLoss,total,rows.stream().allMatch(b->"SETTLED".equals(b.get("state"))||Boolean.TRUE.equals(b.get("partialReportValid")))));return group;}).toList());
         out.put("lossRateWarning",!settledRows.isEmpty()&&out.get("lossRatePercent")==null?"实际损耗率依据不足或重量异常，请核对":null);
         if(bases.size()>1)out.put("lossRateWarning","损耗率口径不同，已分别展示，请按口径或批次查看");
-        var units=settledRows.stream().map(b->Objects.toString(b.get("lossUnit"),"G_PER_PIECE")).distinct().toList();
-        out.put("lossUnit",units.size()==1?units.get(0):null);
+        // A settled batch without a report is shown for review and has no loss unit yet.
+        var reports = settledRows.stream().filter(row -> row.get("reportId") != null || row.get("settledLossWeight") != null).toList();
+        if (reports.stream().anyMatch(row -> !"PERCENT".equals(row.get("lossUnit")))) {
+            throw new ServiceException("报工损耗单位缺失或无效");
+        }
+        out.put("lossUnit", reports.isEmpty() ? null : "PERCENT");
         out.putAll(ReportMetrics.thresholds(settledRows.stream().map(b->b.get("reportThresholdValue")).toList()));
         if(active.stream().anyMatch(b->"WEIGHT".equals(b.get("measurementMode")))){out.put("measurementMode","WEIGHT");out.put("averageLoss",null);out.put("settledCompletedQuantity",null);out.put("outputQuantity",null);if(!"PERCENT".equals(out.get("lossUnit"))){out.put("thresholdValue",null);out.put("thresholdMin",null);out.put("thresholdMax",null);out.put("thresholdWarning","按重量管理，件均预警不适用");}}
-        if(units.size()>1){out.put("thresholdValue",null);out.put("thresholdMin",null);out.put("thresholdMax",null);out.put("thresholdWarning","历史损耗单位不同，请按批次查看");}
+
         out.put("warnings",active.stream().flatMap(b->((List<?>)b.getOrDefault("warnings",List.of())).stream()).distinct().toList());return out;
     }
 }

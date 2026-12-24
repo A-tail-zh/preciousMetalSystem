@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test'
 
-for(const [unit,suffix] of [['PERCENT','%'],['G_PER_PIECE','（历史 g/件）'],[undefined,'（历史 g/件）']] as const){
+for(const [unit,expected] of [['PERCENT','1.25%'],['G_PER_PIECE','损耗单位无效'],[undefined,'损耗单位无效']] as const){
  test('home warning threshold renders '+(unit??'missing historical unit'),async({page})=>{
   await page.context().addCookies([{name:'Admin-Token',value:'home-unit-mock',url:'http://127.0.0.1:5200'}])
   await page.route('**/dev-api/**',route=>{
@@ -13,7 +13,7 @@ for(const [unit,suffix] of [['PERCENT','%'],['G_PER_PIECE','（历史 g/件）']
    return route.fulfill({json:result})
   })
   await page.goto('/index');const table=page.locator('.warning-table');await expect(table).toContainText('单位测试工序')
-  await expect(table.locator('.el-table__body tr').first().locator('td').nth(3)).toHaveText('1.25'+suffix)
+  await expect(table.locator('.el-table__body tr').first().locator('td').nth(3)).toHaveText(expected)
   await expect(page.locator('.dashboard canvas')).toHaveCount(4)
  })
 }

@@ -22,6 +22,13 @@ class DirectCustomLedgerTest {
         Ledger(JdbcTemplate jdbc,String mode){
             super(jdbc,mock(FactoryScope.class));this.mode=mode;
             when(jdbc.queryForList(anyString(),any(Object[].class))).thenAnswer(call->{String sql=call.getArgument(0);if(sql.contains("SELECT a.* FROM metal_storage_issue_allocation"))return sources;if(sql.startsWith("SELECT * FROM metal_storage_return_allocation"))return traces;if(sql.startsWith("SELECT * FROM metal_storage_event"))return List.of(Map.of("id",1L,"action","RETURN"));return List.of();});
+            // The original issue and all returns operate on the same unassigned stock slice.
+            var slice = Map.<String,Object>of("id", 11L, "version", 0L);
+            when(jdbc.queryForList("SELECT * FROM metal_storage_batch_slice WHERE factory_id=? AND stock_id=? ORDER BY id FOR UPDATE", 1L, 1L)).thenReturn(List.of(slice));
+            when(jdbc.queryForList("SELECT * FROM metal_storage_batch_slice WHERE factory_id=? AND stock_id=? AND id=? FOR UPDATE", 1L, 1L, 11L)).thenReturn(List.of(slice));
+            when(jdbc.queryForList("SELECT id FROM metal_storage_batch_slice WHERE factory_id=? AND stock_id=? AND id=? FOR UPDATE", 1L, 1L, 11L)).thenReturn(List.of(slice));
+            when(jdbc.update("UPDATE metal_storage_event SET stock_slice_id=? WHERE factory_id=? AND id=?", 11L, 1L, 1L)).thenReturn(1);
+            when(jdbc.queryForList("SELECT stock_slice_id FROM metal_storage_event WHERE factory_id=? AND id=? FOR UPDATE", 1L, 1L)).thenReturn(List.of(Map.of("stock_slice_id", 11L)));
             when(jdbc.update(startsWith("UPDATE metal_storage_issue_allocation"),any(Object[].class))).thenAnswer(call->{
                 var a=sources.stream().filter(s->s.get("id").equals(call.getArgument(3))).findFirst().orElseThrow();
                 int sign=((String)call.getArgument(0)).contains("returned_weight-?")?-1:1;

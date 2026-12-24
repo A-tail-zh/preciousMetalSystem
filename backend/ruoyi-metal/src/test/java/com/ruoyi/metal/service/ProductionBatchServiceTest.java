@@ -65,11 +65,7 @@ class ProductionBatchServiceTest {
         verify(jdbc,never()).update(any(PreparedStatementCreator.class),any(KeyHolder.class));verifyNoInteractions(executions);
     }
 
-    @Test void unmappedHistoricalExecutionMustNotBeGuessedIntoNewIdentity(){
-        orderAndItem();when(jdbc.queryForList(startsWith("SELECT * FROM metal_production_execution "),eq(7L),eq(11L))).thenReturn(List.of(Map.of("id",500L)));
-        assertTrue(assertThrows(ServiceException.class,()->service.create(createBody())).getMessage().contains("未映射"));
-        verify(jdbc,never()).update(any(PreparedStatementCreator.class),any(KeyHolder.class));
-    }
+
 
     @Test void pieceFirstStageCanFreezeRouteWithoutInferringAPlan() throws Exception {
         orderAndItem();var body=createBody();body.put("plannedQuantity",null);

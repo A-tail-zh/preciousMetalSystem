@@ -5,7 +5,6 @@ import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -13,7 +12,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 /** Stable global type IDs; adding a label never renumbers existing process records. */
 @Service
 public class ProcessTypeService {
- private static final Set<String> RESERVED=Set.of("酸洗","融定");
+ static final Map<String,String> BUILTIN_CODES=Map.of("酸洗","ACID_WASH","熔锭","SMELTING");
  private final JdbcTemplate jdbc;
  private final com.ruoyi.metal.security.FactoryScope scope;
  public ProcessTypeService(JdbcTemplate jdbc){this(jdbc,new com.ruoyi.metal.security.FactoryScope(jdbc,null));}
@@ -35,7 +34,7 @@ public class ProcessTypeService {
   if(name==null||name.isBlank())throw new ServiceException("请输入工序类型名称");
   String normalized=name.strip();
   if(normalized.length()>100)throw new ServiceException("工序类型名称最多100个字符");
-  if(RESERVED.contains(normalized))throw new ServiceException("酸洗、融定为系统内置类型，请直接选用");
+  if(BUILTIN_CODES.containsKey(normalized))throw new ServiceException("酸洗、熔锭为系统内置类型，请直接选用");
   return normalized;
  }
  public static void requireType(JdbcTemplate jdbc,Integer id){
@@ -55,8 +54,7 @@ public class ProcessTypeService {
   Long factory=scope.resolveFactory(requested);scope.lockFactories(List.of(factory));
   String normalized=validName(name);var key=new GeneratedKeyHolder();
   String by=actor==null||actor.isBlank()?SecurityUtils.getUsername():actor;
-  try{jdbc.update(connection->{var statement=connection.prepareStatement("INSERT INTO metal_process_type(factory_id,type_name,create_by,update_by) VALUES(?,?,?,?)",Statement.RETURN_GENERATED_KEYS);statement.setLong(1,factory);statement.setString(2,normalized);statement.setString(3,by);statement.setString(4,by);return statement;},key);}
-  catch(DuplicateKeyException e){throw new ServiceException("工序类型已存在，请勿重复添加",409);}
+  jdbc.update(connection->{var statement=connection.prepareStatement("INSERT INTO metal_process_type(factory_id,type_name,create_by,update_by) VALUES(?,?,?,?)",Statement.RETURN_GENERATED_KEYS);statement.setLong(1,factory);statement.setString(2,normalized);statement.setString(3,by);statement.setString(4,by);return statement;},key);
   return read(Objects.requireNonNull(key.getKey()).longValue(),factory);
  }
  @Transactional(rollbackFor=Exception.class)
@@ -65,8 +63,7 @@ public class ProcessTypeService {
   String normalized=validName(name);var row=lock(id,factory);version(row,expectedVersion);
   if(builtin(row))throw new ServiceException("系统内置工序类型不能改名",400);
   if(!normalized.equals(Objects.toString(row.get("name"),"")))requireUnused(id,Objects.toString(row.get("name"),""));
-  try{if(jdbc.update("UPDATE metal_process_type SET type_name=?,version=version+1,update_by=?,update_time=NOW() WHERE type_id=? AND factory_id=? AND version=?",normalized,SecurityUtils.getUsername(),id,factory,expectedVersion)!=1)throw new ServiceException("工序类型资料已变化，请重新加载",409);}
-  catch(DuplicateKeyException e){throw new ServiceException("工序类型已存在，请勿重复添加",409);}
+  if(jdbc.update("UPDATE metal_process_type SET type_name=?,version=version+1,update_by=?,update_time=NOW() WHERE type_id=? AND factory_id=? AND version=?",normalized,SecurityUtils.getUsername(),id,factory,expectedVersion)!=1)throw new ServiceException("工序类型资料已变化，请重新加载",409);
   return read(id,factory);
  }
  @Transactional(rollbackFor=Exception.class)
@@ -75,17 +72,6 @@ public class ProcessTypeService {
   var row=lock(id,factory);version(row,expectedVersion);
   if(builtin(row))throw new ServiceException("系统内置工序类型不能删除",400);
   requireUnused(id,Objects.toString(row.get("name"),""));
-  try{if(jdbc.update("DELETE FROM metal_process_type WHERE type_id=? AND factory_id=? AND version=?",id,factory,expectedVersion)!=1)throw new ServiceException("工序类型资料已变化，请重新加载",409);}
-  catch(org.springframework.dao.DataIntegrityViolationException e){throw new ServiceException("工序类型已被引用，不能删除",409);}
- }
- /** @deprecated Prefer remove(id, version, factoryId). */
- @Transactional(rollbackFor=Exception.class)
- public void remove(Long id){
-  Long factory=scope.catalogFactory("process-type",id);scope.lockFactories(List.of(factory));
-  var row=lock(id,factory);
-  if(builtin(row))throw new ServiceException("系统内置工序类型不能删除",400);
-  if(jdbc.queryForObject("SELECT COUNT(*) FROM metal_process WHERE process_type=?",Integer.class,id)>0)throw new ServiceException("工序类型已被工序引用，不能删除");
-  try{if(jdbc.update("DELETE FROM metal_process_type WHERE type_id=? AND factory_id=?",id,factory)!=1)throw new ServiceException("工序类型不存在或已删除");}
-  catch(org.springframework.dao.DataIntegrityViolationException e){throw new ServiceException("工序类型已被引用，不能删除");}
+  if(jdbc.update("DELETE FROM metal_process_type WHERE type_id=? AND factory_id=? AND version=?",id,factory,expectedVersion)!=1)throw new ServiceException("工序类型资料已变化，请重新加载",409);
  }
 }

@@ -27,9 +27,10 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /** New disposable schema only; no application database or existing audit schema is accepted. */
-@EnabledIfEnvironmentVariable(named="PRODUCTION_BATCH_P4_TEST_JDBC_URL",matches="jdbc:mysql://127\\.0\\.0\\.1:3323/production_batch_p4_20261112_[a-f0-9]{10}(?:\\?.*)?")
+@EnabledIfEnvironmentVariable(named="PRODUCTION_BATCH_P4_TEST_JDBC_URL",matches=ProductionBatchP4MysqlTest.ISOLATED_URL)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ProductionBatchP4MysqlTest {
+    static final String ISOLATED_URL="jdbc:mysql://127\\.0\\.0\\.1:(?:3323|3334)/production_batch_p4_20261112_[a-f0-9]{10}(?:\\?.*)?";
     static final long F=9001, WAREHOUSE=9101, CUSTOMER=9201, MATERIAL=9401, PRODUCT=9501, ORDER=9701, ITEM=9801;
     static final Path MIGRATIONS=Path.of("../ruoyi-admin/src/main/resources/db/migration");
     static JdbcTemplate jdbc;
@@ -40,10 +41,15 @@ class ProductionBatchP4MysqlTest {
 
     @BeforeAll static void initializeOnlyEmptyIsolatedSchema()throws Exception {
         String url=System.getenv("PRODUCTION_BATCH_P4_TEST_JDBC_URL");
-        assertTrue(url.matches("jdbc:mysql://127\\.0\\.0\\.1:3323/production_batch_p4_20261112_[a-f0-9]{10}(?:\\?.*)?"));
+        assertTrue(url.matches(ISOLATED_URL));
         var ds=new DriverManagerDataSource(url,System.getenv("PRODUCTION_BATCH_P4_TEST_USER"),System.getenv("PRODUCTION_BATCH_P4_TEST_PASSWORD"));
         jdbc=new JdbcTemplate(ds);tx=new TransactionTemplate(new DataSourceTransactionManager(ds));
-        assertEquals(3323,jdbc.queryForObject("SELECT @@port",Integer.class));
+        int port=java.net.URI.create(url.substring(5)).getPort();
+        assertEquals(port,jdbc.queryForObject("SELECT @@port",Integer.class));
+        if(port==3334){
+            Path dedicated=Path.of("../../.runtime/customer-feedback-20261126/batch-mysql-3334/data").toRealPath();
+            assertEquals(dedicated,Path.of(jdbc.queryForObject("SELECT @@datadir",String.class)).toRealPath(),"Dedicated test instance required");
+        }
         assertTrue(jdbc.queryForObject("SELECT DATABASE()",String.class).matches("production_batch_p4_20261112_[a-f0-9]{10}"));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()",Integer.class),"Refuse to modify a used schema");
         try(Connection connection=ds.getConnection()) {
@@ -62,7 +68,11 @@ class ProductionBatchP4MysqlTest {
             String columns=String.join(",",jdbc.queryForList("SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? ORDER BY ORDINAL_POSITION",String.class,table).stream().map(s->"`"+s+"`").toList());
             historyColumns.put(table,columns);history.put(table,jdbc.queryForList("SELECT "+columns+" FROM "+table+" ORDER BY 1"));
         }
-        try(Connection connection=ds.getConnection()){execute(connection,MIGRATIONS.resolve("V82__production_batch_storage_slices.sql"));execute(connection,MIGRATIONS.resolve("V83__production_batch_transform.sql"));execute(connection,MIGRATIONS.resolve("V84__production_batch_reverse_permissions.sql"));execute(connection,MIGRATIONS.resolve("V85__production_batch_legacy_adoption.sql"));}
+        try(Connection connection=ds.getConnection();var paths=Files.list(MIGRATIONS)){
+            var remaining=paths.filter(p->p.getFileName().toString().matches("V[0-9]+__.*\\.sql"))
+                    .filter(p->version(p)>=82).sorted(Comparator.comparingInt(ProductionBatchP4MysqlTest::version)).toList();
+            for(Path migration:remaining)execute(connection,migration);
+        }
     }
     static int version(Path path){return Integer.parseInt(path.getFileName().toString().split("__")[0].substring(1));}
     static void execute(Connection connection,Path path)throws Exception {
@@ -112,6 +122,7 @@ class ProductionBatchP4MysqlTest {
     static void seedCurrentBusiness(){
         jdbc.update("INSERT INTO metal_factory(factory_id,factory_name,area,address) VALUES(9001,'P2 current',1,'synthetic')");
         jdbc.update("UPDATE sys_user SET factory_id=9001 WHERE user_id=1");
+        jdbc.update("UPDATE sys_role SET factory_id=? WHERE role_id=1",F);
         jdbc.update("INSERT IGNORE INTO sys_role_menu(role_id,menu_id) SELECT 1,menu_id FROM sys_menu WHERE perms IN ('metal:warehouse-order:receive','metal:warehouse-order:accept') AND status='0'");
         jdbc.update("INSERT INTO metal_warehouse(warehouse_id,factory_id,name,create_by) VALUES(9101,9001,'P2 warehouse','test')");
         jdbc.update("INSERT INTO metal_production_line(production_line_id,production_line_code,production_line_name,factory_id) VALUES(9151,'P2-C-L','P2 current line',9001)");

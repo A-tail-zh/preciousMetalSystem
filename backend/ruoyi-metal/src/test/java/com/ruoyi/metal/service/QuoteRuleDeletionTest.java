@@ -21,7 +21,7 @@ class QuoteRuleDeletionTest {
   var jdbc=database(4,"0");try(var security=mockStatic(SecurityUtils.class)){
    security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);security.when(SecurityUtils::getUsername).thenReturn("tester");
    new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope()).remove(2L,4);
-   verify(jdbc).update("UPDATE metal_type_quote_rule SET del_flag='2',version=version+1,update_by=?,update_time=NOW() WHERE metal_type_id=?","tester",2L);
+   verify(jdbc).update("UPDATE metal_type_quote_rule SET del_flag='1',material_price=NULL,shortage_price=NULL,metal_price=NULL,material_fee_unit=NULL,shortage_fee_unit=NULL,version=version+1,update_by=?,update_time=NOW() WHERE metal_type_id=?","tester",2L);
    var order=inOrder(jdbc);order.verify(jdbc).queryForList("SELECT name FROM metal_type WHERE metal_type_id=?",2L);order.verify(jdbc).queryForList("SELECT metal_type_id FROM metal_type WHERE metal_type_id=? FOR UPDATE",2L);order.verify(jdbc).queryForList("SELECT version,del_flag FROM metal_type_quote_rule WHERE metal_type_id=? FOR UPDATE",2L);
   }
  }
@@ -36,9 +36,9 @@ class QuoteRuleDeletionTest {
  }
  @Test void recreateRequiresTombstoneVersionAndKeepsItIncreasing(){
   var jdbc=database(5,"2");try(var security=mockStatic(SecurityUtils.class)){
-   security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);security.when(SecurityUtils::getUsername).thenReturn("tester");when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("piValue","3.14"));var service=new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope());var one=BigDecimal.ONE;
-   assertEquals(409,assertThrows(ServiceException.class,()->service.update(new MetalQuoteRule(2L,one,one,one,one,one,0))).getCode());
-   service.update(new MetalQuoteRule(2L,one,one,one,one,one,5));verify(jdbc).update(contains("ON DUPLICATE KEY UPDATE del_flag='0'"),eq(2L),eq(new BigDecimal("1.00")),eq(new BigDecimal("3.14")),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq(6),eq("tester"));
+   security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);security.when(SecurityUtils::getUsername).thenReturn("tester");when(jdbc.queryForList(contains("FROM metal_factory_volume_rule"),any(Object[].class))).thenReturn(List.of(Map.of("piValue","3.14")));var service=new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope());var one=BigDecimal.ONE;
+   assertEquals(409,assertThrows(ServiceException.class,()->service.update(new MetalQuoteRule(2L,one,one,one,"WEIGHT","WEIGHT",0))).getCode());
+   service.update(new MetalQuoteRule(2L,one,one,one,"WEIGHT","WEIGHT",5));verify(jdbc).update(contains("UPDATE metal_type_quote_rule SET del_flag='0'"),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq("WEIGHT"),eq("WEIGHT"),eq("tester"),eq(2L));
   }
  }
 }

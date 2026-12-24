@@ -23,7 +23,11 @@ public class RawOriginController extends BaseController {
     @PreAuthorize("@ss.hasPermi('metal:inventory:verify-origin')")
     @Log(title="库存来源核对",businessType=BusinessType.UPDATE)
     public AjaxResult verify(@PathVariable @Positive Long id,@RequestBody @Valid Verification request) {
-        return success(service.verify(id,request));
+        try {
+            return success(service.verify(id,request));
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return AjaxResult.error(409, "来源核对请求编号已被使用，请刷新后重试");
+        }
     }
 
     @GetMapping("/{id}/origin-history")

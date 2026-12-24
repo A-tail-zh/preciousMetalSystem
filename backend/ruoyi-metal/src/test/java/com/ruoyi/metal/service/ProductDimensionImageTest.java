@@ -15,7 +15,7 @@ class ProductDimensionImageTest {
   var first=ImageIO.read(new ByteArrayInputStream(original));var second=ImageIO.read(new ByteArrayInputStream(renderer.render(ProductDimensionImage.CATEGORY,changed)));
   boolean different=false;for(int y=0;y<1024;y++)for(int x=0;x<1536;x++)if(first.getRGB(x,y)!=second.getRGB(x,y)){different=true;assertTrue(x>=1104&&x<1406&&y>=632&&y<676);}
   assertTrue(different);assertArrayEquals(original,renderer.render(ProductDimensionImage.CATEGORY,dims()));
-  for(int i=0;i<4;i++)assertArrayEquals(original,java.util.concurrent.CompletableFuture.supplyAsync(()->renderer.render(ProductDimensionImage.CATEGORY,dims())).get());
+  for(int i=0;i<4;i++)assertArrayEquals(original,java.util.concurrent.CompletableFuture.supplyAsync(()->{try{return renderer.render(ProductDimensionImage.CATEGORY,dims());}catch(IOException e){throw new java.util.concurrent.CompletionException(e);}}).get());
  }
  @Test void invalidDimensionsRejectedAndLongestNumbersFit()throws Exception{
   var renderer=new ProductDimensionImage();for(String value:new String[]{"0","-1","text","0.0000001","100000000000000"}){var d=dims();d.put("rHeight",value);assertThrows(com.ruoyi.common.exception.ServiceException.class,()->renderer.render(ProductDimensionImage.CATEGORY,d));}

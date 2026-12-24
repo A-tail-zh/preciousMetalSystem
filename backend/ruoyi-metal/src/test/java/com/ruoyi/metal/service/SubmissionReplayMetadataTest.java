@@ -51,7 +51,7 @@ class SubmissionReplayMetadataTest {
         try (var security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUserId).thenReturn(7L);
             var f = modern("same-hash");
-            var replay = f.service.create(REQUEST,2L,List.of(),"same-hash");
+            var replay = f.service.create(REQUEST,2L,List.of(),"same-hash", WarehouseImportReader::read);
             assertEquals(Boolean.TRUE,replay.get("reused"));
             assertEquals("99",replay.get("id"));
             verify(f.scope).check(2L);
@@ -66,7 +66,7 @@ class SubmissionReplayMetadataTest {
             security.when(SecurityUtils::getUserId).thenReturn(7L);
             var request = inboundRequest();
             var f = modern(fingerprint(WarehouseWorkflowService.class,List.of("MULTI_IN",request)));
-            var result = f.service.inbound(request);
+            var result = f.service.inbound(request, WarehouseImportReader::read);
             assertEquals(Boolean.TRUE,result.get("reused"));
             assertEquals(Boolean.TRUE,((Map<?,?>)result.get("flow")).get("reused"));
             assertEquals("99",result.get("flowId"));
@@ -79,7 +79,7 @@ class SubmissionReplayMetadataTest {
         try (var security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUserId).thenReturn(changedActor ? 8L : 7L);
             var f = modern("saved-hash");
-            assertEquals(409,assertThrows(ServiceException.class,()->f.service.create(REQUEST,2L,List.of(),changedActor ? "saved-hash" : "different-hash")).getCode());
+            assertEquals(409,assertThrows(ServiceException.class,()->f.service.create(REQUEST,2L,List.of(),changedActor ? "saved-hash" : "different-hash", WarehouseImportReader::read)).getCode());
             verify(f.jdbc,never()).queryForList(eq("SELECT * FROM metal_warehouse_flow WHERE flow_id=?"),any(Object[].class));
             verify(f.jdbc,never()).update(anyString(),any(Object[].class));
         }
@@ -91,7 +91,7 @@ class SubmissionReplayMetadataTest {
             var f = modern("same-hash");
             f.saved.put("factory_id",3L);
             doThrow(new ServiceException("not this factory",403)).when(f.scope).check(3L);
-            assertEquals(403,assertThrows(ServiceException.class,()->f.service.create(REQUEST,2L,List.of(),"same-hash")).getCode());
+            assertEquals(403,assertThrows(ServiceException.class,()->f.service.create(REQUEST,2L,List.of(),"same-hash", WarehouseImportReader::read)).getCode());
         }
     }
 
@@ -115,7 +115,7 @@ class SubmissionReplayMetadataTest {
             saved.put("batch_id",9L);
             when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("batch_no","B9","version",0,"status","OPEN"));
             var service = new OutboundSubmissionService(jdbc,scope,warehouse,mock(OutboundDraftService.class));
-            submit = () -> service.submit(request);
+            submit = () -> service.submit(request, WarehouseImportReader::read);
             detail = () -> service.detail(99L);
         } else {
             var request = inboundRequest();

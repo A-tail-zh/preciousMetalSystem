@@ -131,12 +131,14 @@ test('ledger background failure keeps last good totals and reports stale data qu
 })
 test('master background list retains page and selected current row',async({page})=>{
  await setup(page);let version=1
+ await page.route('**/dev-api/metal/options/factories',r=>r.fulfill({json:{code:200,data:[{id:'F',name:'本厂'}]}}))
  await page.route('**/dev-api/metal/material/list?**',r=>r.fulfill({json:{code:200,rows:[{id:'M',version,code:'刷新物料',specification:'规格',materialType:'粉料'}],total:40}}))
  await mountBusiness(page,'MasterDataPage.vue',{kind:'material'});await expect(page.locator('.master-table')).toContainText('刷新物料');await page.locator('.master-table .el-table__body .el-checkbox').click({force:true});await page.locator('.master-pagination .el-pager li').filter({hasText:/^2$/}).click({force:true});await tick(page,100);await page.locator('.master-table .el-table__body .el-checkbox').click({force:true});version=2;await event(page);await tick(page,100)
- expect(await page.evaluate(()=>{let vm=(document.querySelector('.master-page') as any).__vueParentComponent;return vm.setupState.selected[0]?.version})).toBe(2);await expect(page.locator('.master-toolbar .edit-button')).toBeEnabled();await expect(page.locator('.master-pagination .el-pager .is-active')).toHaveText('2')
+ await expect.poll(()=>page.evaluate(()=>{const vm=(document.querySelector('.master-page') as any).__vueParentComponent;return vm.setupState.selected[0]?.version})).toBe(2);await expect(page.locator('.master-toolbar .edit-button')).toBeEnabled();await expect(page.locator('.master-pagination .el-pager .is-active')).toHaveText('2')
 })
 test('master edit probe detects changed version without replacing the draft',async({page})=>{
  await setup(page);let version=1
+ await page.route('**/dev-api/metal/options/factories',r=>r.fulfill({json:{code:200,data:[{id:'F',name:'本厂'}]}}))
  await page.route('**/dev-api/metal/material/list?**',r=>r.fulfill({json:{code:200,rows:[{id:'M',version,code:'刷新物料',specification:'原规格',materialType:'粉料'}],total:1}}))
  await page.route('**/dev-api/metal/material/M',r=>r.fulfill({json:{code:200,data:{id:'M',version,code:'刷新物料',specification:'原规格',materialType:'粉料'}}}))
  await mountBusiness(page,'MasterDataPage.vue',{kind:'material'});await page.locator('.master-table .el-table__body').getByRole('button',{name:'编辑',exact:true}).click({force:true});await tick(page,100)
@@ -175,6 +177,8 @@ for(const kind of ['customer','factory']){
  const customer=kind==='customer',label=customer?'客户名称':'工厂名称',save=customer?'保存':'确定'
  async function listFixture(page:Page){
   await setup(page);let version=1,fail=false,calls=0
+  await page.evaluate(customer=>{(window as any).refreshTest.user.id=customer?'2':'1'},customer)
+  await page.route('**/dev-api/metal/options/factories',r=>r.fulfill({json:{code:200,data:[{id:'F',name:'工厂'}]}}))
   const row=()=>customer?{id:'X',version,name:'刷新客户',companyName:'客户公司',address:'客户地址',contactName:'联络人',contactPhone:'13800138000',department:null,factoryId:'F',factoryName:'工厂'}:{factoryId:'X',version,factoryName:'刷新工厂',area:'1',address:'工厂地址',introduction:'原简介',productionLines:[]}
   await page.route(`**/dev-api/metal/${kind}/list?**`,r=>{calls++;return r.fulfill({json:fail?{code:500,msg:'资料暂时不可用'}:{code:200,rows:[row()],total:40}})})
   await page.route(`**/dev-api/metal/${kind}/X**`,r=>r.fulfill({json:{code:200,data:row()}}))
@@ -184,7 +188,7 @@ for(const kind of ['customer','factory']){
  }
  test(kind+' periodic list preserves current page and selected current version quietly',async({page})=>{
   const s=await listFixture(page);await page.locator(`.${kind}-pagination .el-pager li`).filter({hasText:/^2$/}).click();await tick(page,100);await expect(page.locator(`.${kind}-pagination .el-pager .is-active`)).toHaveText('2');await page.locator(`.${kind}-page .el-table__body .el-checkbox`).click({force:true});s.version(2);await event(page);await tick(page,100)
-  expect(await page.evaluate(kind=>(document.querySelector(`.${kind}-page`) as any).__vueParentComponent.setupState.selected[0]?.version,kind)).toBe(2);await expect(page.locator(`.${kind}-pagination .el-pager .is-active`)).toHaveText('2')
+  await expect.poll(()=>page.evaluate(kind=>(document.querySelector(`.${kind}-page`) as any).__vueParentComponent.setupState.selected[0]?.version,kind)).toBe(2);await expect(page.locator(`.${kind}-pagination .el-pager .is-active`)).toHaveText('2')
   s.fail();await event(page);await tick(page,100);await expect(page.locator(`.${kind}-page .el-table`)).toContainText(customer?'刷新客户':'刷新工厂');await expect(page.locator('.el-message,.el-notification')).toHaveCount(0)
  })
  test(kind+' modal probe keeps input and requires checking a changed version',async({page})=>{

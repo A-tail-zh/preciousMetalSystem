@@ -15,7 +15,7 @@ async function fixture(page:Page,baseURL:string){
   else if(path==='/metal/production-order/7/flow')response.data={order,items:[{id:'31',product:{name:'金环'},quantity:100,steps:[]}],executions:[],documents:[],events:[]}
   else if(path==='/metal/production-order/7/report')response.data={executions:[],orderTotals:{},notices:[]}
   else if(path==='/metal/production-batches/list')response={code:200,rows,total:rows.length}
-  else if(path==='/metal/production-batches/1013')response.data={...rows[2],stageSummary:'历史承接与当前加工',executions:[{executionId:'61',processName:'酸洗',processorId:'81',status:'CLOSED',inputWeight:'1000.00',outputWeight:'300.00',outputQuantity:0,historicalOutputWeight:'4880.00',effectiveOutputWeight:'5180.00',carryInWeight:'700.00',carryOutWeight:'0.00'}]}
+  else if(path==='/metal/production-batches/1013')response.data={...rows[2],executions:[{executionId:'61',processName:'酸洗',processorId:'81',status:'CLOSED',inputWeight:'1000.00',outputWeight:'300.00',outputQuantity:0,carryInWeight:'700.00',carryOutWeight:'0.00'}]}
   else if(path==='/metal/storage-orders/options')response.data={people:[{id:'81',name:'加工甲'}],warehouses:[],materials:[],products:[],customers:[],productionOrders:[],sourceOutboundOrders:[],orderItems:[],executions:[],stocks:[]}
   await route.fulfill({json:response})
  })
@@ -30,11 +30,11 @@ test('historical split and merged identities remain visible without manual trans
  await f.panel.getByRole('button',{name:'刷新批次',exact:true}).click();expect(f.writes).toEqual([]);expect(f.reads.some(path=>path.endsWith('/context'))).toBe(false)
 })
 
-test('historical opening output stays separate from actual output in read-only stage details',async({page,baseURL})=>{
+test('read-only stage detail shows actual output and carried work separately',async({page,baseURL})=>{
  const f=await fixture(page,baseURL!)
  await f.panel.getByRole('row').filter({hasText:'PB-CURRENT'}).getByRole('button',{name:'查看加工记录',exact:true}).click();const detail=f.panel.locator('.batch-detail')
- await expect(detail.getByRole('columnheader',{name:'本记录产出（g）',exact:true})).toBeVisible();await expect(detail.getByRole('columnheader',{name:'历史承接产出（g）',exact:true})).toBeVisible();await expect(detail.getByRole('columnheader',{name:'阶段累计产出（g）',exact:true})).toBeVisible()
- await expect(detail.getByRole('cell',{name:'300.00',exact:true})).toHaveCount(1);await expect(detail.getByRole('cell',{name:'4880.00',exact:true})).toHaveCount(1);await expect(detail.getByRole('cell',{name:'5180.00',exact:true})).toHaveCount(1)
+ await expect(detail.getByRole('columnheader',{name:'本记录产出（g）',exact:true})).toBeVisible();await expect(detail.getByRole('columnheader',{name:'在制承接 / 移交（g）',exact:true})).toBeVisible()
+ await expect(detail.getByRole('cell',{name:'300.00',exact:true})).toHaveCount(1);await expect(detail.getByRole('cell',{name:'700.00 / 0.00',exact:true})).toHaveCount(1)
  await expect(detail.getByRole('button')).toHaveCount(0);expect(f.writes).toEqual([])
 })
 

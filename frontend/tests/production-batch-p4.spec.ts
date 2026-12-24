@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test'
 
-async function fixture(page:Page,baseURL:string,mode:'NORMAL'|'REVERSED'|'LEGACY'='NORMAL'){
+async function fixture(page:Page,baseURL:string,mode:'NORMAL'|'REVERSED'='NORMAL'){
  const writes:any[]=[],traceQueries:any[]=[];const reversed=mode==='REVERSED'
  const batch={id:'1011',number:'PB-A100',orderId:'7',orderItemId:'31',lifecycle:'SPLIT',plannedQuantity:100,version:4}
  const children=[{batchId:'1012',number:'PB-A1-30',lifecycle:'ACTIVE',plannedQuantity:30,version:1},{batchId:'1013',number:'PB-A2-70',lifecycle:'ACTIVE',plannedQuantity:70,version:2}]
@@ -15,10 +15,10 @@ async function fixture(page:Page,baseURL:string,mode:'NORMAL'|'REVERSED'|'LEGACY
   else if(path==='/getRouters')response.data=[]
   else if(path==='/metal/options/factories')response.data=[{id:'101',name:'本厂'}]
   else if(path==='/metal/production-order/list')response={code:200,rows:[{...order,factory:'本厂'}],total:1}
-  else if(path==='/metal/production-order/7/flow')response.data={order,items:[{id:'31',product:{name:'金环'},quantity:100,steps:[]}],executions:[{...execution,id:'301',processorId:'81'},...(mode==='LEGACY'?[{id:'15',status:'OPEN',legacyAdopted:true,readOnly:true,targetBatchId:'1011',targetExecutionId:'301',writeBlockedReason:'历史已承接，原记录只读'}]:[])],documents:[],events:[]}
+  else if(path==='/metal/production-order/7/flow')response.data={order,items:[{id:'31',product:{name:'金环'},quantity:100,steps:[]}],executions:[{...execution,id:'301',processorId:'81'}],documents:[],events:[]}
   else if(path==='/metal/production-order/7/report')response.data={executions:[{...execution,id:'301'}],orderTotals:{externalInputWeight:'1000.00',inProcessWeight:reversed?'700.00':'700.00',lossWeight:'0.00',balanceDifferenceWeight:'0.00'},notices:['内部移交不重复计为投入和产量']}
   else if(path==='/metal/production-batches/list')response={code:200,rows:[batch],total:1}
-  else if(path==='/metal/production-batches/1011')response.data={...batch,executions:[{...execution,...(mode==='LEGACY'?{historicalOutputWeight:'4880.00',historicalOutputQuantity:0,effectiveOutputWeight:'5180.00',effectiveOutputQuantity:0}:{})}]}
+  else if(path==='/metal/production-batches/1011')response.data={...batch,executions:[{...execution}]}
   else if(path==='/metal/production-batches/1011/trace'){
    traceQueries.push(Object.fromEntries(url.searchParams));const cursor=url.searchParams.get('cursor');response.data={nodes:cursor?[nodes()[2]]:nodes().slice(0,2),edges:[{id:cursor?'502':'501',operationId:'8001',sourceBatchId:'1011',targetBatchId:cursor?'1013':'1012',action:'SPLIT',weight:cursor?'700.00':'300.00',quantity:cursor?70:30,reversed}],executions:[execution],allocations:[{allocationId:'6001',purpose:'WIP_TRANSFER',fromSourceId:'70',toSourceId:'71',weight:'700.00',quantity:70}],productionEvents:[{id:'2001',executionId:'301',batchId:'1011',documentId:'501',lineId:'502',eventType:'OUTPUT',stockId:'601',weight:'300.00',quantity:30,reversed:0}],documents:[{id:'501',number:'IN-P4-001',type:'SEMI_IN',status:'POSTED',batchId:'1011',executionId:'301'}],stockSlices:[{stockSliceId:'9001',stockId:'601',stockNumber:'ST-P4-601',batchId:'1012',originDocumentId:'501',originLineId:'502',originStepId:'41',weight:'300.00',quantity:30}],materialSources:[{sourceAllocationId:'71',parentSourceAllocationId:'70',rootIssueAllocationId:'49',issueDocumentId:'501',issueLineId:'502',sourceKind:'FACTORY',sourceOwnerId:'0',currentOwnerId:'88',weight:'700.00',quantity:70}],operations:[operation()],nextCursor:cursor?null:'cursor-next',truncated:!cursor}
   }
@@ -51,25 +51,9 @@ test('trace dialog keeps all mutation controls absent even with administrator pe
 })
 
 test('flow shows carried WIP without adding it to external input or output',async({page,baseURL})=>{
- const f=await fixture(page,baseURL!);const flow=await f.openFlow();await expect(flow.getByRole('columnheader',{name:'在制移交（g）',exact:true})).toBeVisible();await expect(flow.getByText('已移交',{exact:true})).toBeVisible();await flow.getByRole('tab',{name:'报工与损耗',exact:true}).click();await expect(flow.getByText('内部移交不重复计为投入和产量',{exact:true})).toBeVisible();const report=flow.getByRole('tabpanel',{name:'报工与损耗',exact:true});await expect(report.getByText('1000.00',{exact:true}).first()).toBeVisible();await expect(report.getByText('700.00',{exact:true}).first()).toBeVisible();expect(f.writes).toEqual([])
+ const f=await fixture(page,baseURL!);const flow=await f.openFlow();await expect(flow.getByRole('columnheader',{name:'在制移交（g）',exact:true})).toBeVisible();await expect(flow.getByText('已移交',{exact:true})).toBeVisible();await flow.getByRole('tab',{name:'报工与损耗',exact:true}).click();const report=flow.getByRole('tabpanel',{name:'报工与损耗',exact:true});await expect(report.getByRole('row').filter({hasText:'整单外部净投入（g）'}).getByRole('cell',{name:'1000.00',exact:true})).toBeVisible();await expect(report.getByRole('row').filter({hasText:'在制余额（g）'}).getByRole('cell',{name:'700.00',exact:true})).toBeVisible();expect(f.writes).toEqual([])
 })
 
 test('inventory separates physical ST number from production batch slices',async({page,baseURL})=>{
- const f=await fixture(page,baseURL!);await page.goto('/metal/storage-inventory');await page.getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'本厂',exact:true}).click();await expect(page.getByRole('columnheader',{name:'实物库存号',exact:true})).toBeVisible();await page.getByRole('row').filter({hasText:'ST-501'}).getByRole('button',{name:'查看详情',exact:true}).click();const detail=page.getByRole('dialog',{name:'库存详情',exact:true});await expect(detail.getByText('ST-501',{exact:true})).toBeVisible();await expect(detail.getByText('PB身份 #1011',{exact:true})).toBeVisible();await expect(detail.getByRole('button',{name:'追溯生产批次',exact:true})).toHaveCount(2);expect(f.writes).toEqual([])
+ const f=await fixture(page,baseURL!);await page.goto('/metal/storage-inventory');await page.getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'本厂',exact:true}).click();await expect(page.getByRole('columnheader',{name:'来源库存数',exact:true})).toBeVisible();await page.getByRole('row').filter({hasText:'RAW-1'}).getByRole('button',{name:'查看详情',exact:true}).click();await page.getByRole('row').filter({hasText:'ST-501'}).getByRole('button',{name:'查看来源流水',exact:true}).click();const detail=page.getByRole('dialog',{name:'库存详情',exact:true});await expect(detail.getByText('ST-501',{exact:true})).toBeVisible();await expect(detail.getByText('PB身份 #1011',{exact:true})).toBeVisible();await expect(detail.getByRole('button',{name:'追溯生产批次',exact:true})).toHaveCount(2);expect(f.writes).toEqual([])
 })
-
- test('adopted historical records stay read only and historical output is shown once',async({page,baseURL})=>{
- const f=await fixture(page,baseURL!,'LEGACY');const flow=await f.openFlow()
- const old=flow.locator('.execution-table').getByRole('row').filter({hasText:'已承接 → PB #1011'})
- await expect(old).toContainText('历史已承接')
- await expect(old.getByRole('button',{name:'补料',exact:true})).toBeDisabled()
- await expect(old.getByRole('button',{name:'结束本工序',exact:true})).toBeDisabled()
- await flow.locator('.production-batches').getByRole('button',{name:'查看加工记录',exact:true}).click()
- const detail=flow.locator('.batch-detail')
- await expect(detail.getByRole('columnheader',{name:'本记录产出（g）',exact:true})).toBeVisible()
- await expect(detail.getByRole('columnheader',{name:'历史承接产出（g）',exact:true})).toBeVisible()
- await expect(detail.getByRole('columnheader',{name:'阶段累计产出（g）',exact:true})).toBeVisible()
- await expect(detail.getByRole('cell',{name:'4880.00',exact:true})).toHaveCount(1)
- await expect(detail.getByRole('cell',{name:'5180.00',exact:true})).toHaveCount(1)
- expect(f.writes).toEqual([])
- })

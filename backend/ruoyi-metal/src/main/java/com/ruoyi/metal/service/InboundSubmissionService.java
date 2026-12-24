@@ -1,7 +1,9 @@
 package com.ruoyi.metal.service;
+
+import org.apache.commons.codec.digest.DigestUtils;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.metal.catalog.InboundSubmissionRequests.*;
@@ -19,7 +21,7 @@ public class InboundSubmissionService {
  public InboundSubmissionService(JdbcTemplate jdbc,FactoryScope scope,WarehouseService warehouse){this.jdbc=jdbc;this.scope=scope;this.warehouse=warehouse;}
  private void permit(String p){if(!scope.isAdmin()&&!SecurityUtils.hasPermi(p))throw new ServiceException("没有此操作权限",403);}
  private static Long number(Object x){return x==null?null:Long.valueOf(x.toString());}
- private static String hash(Request r){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(r.toString().getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
+ private static String hash(Request r){return DigestUtils.sha256Hex(r.toString().getBytes(StandardCharsets.UTF_8));}
  private Order order(Request r,Group g,Long batch,Integer version){People p=g.peopleOverride()==null?new People(r.operatorIds(),r.keeperId(),r.inspectorId(),r.reviewerId()):g.peopleOverride();return new Order(InboundSubmissionRules.childRequest(r.requestId(),g.warehouseId()),r.factoryId(),g.warehouseId(),r.type(),r.orderDate(),null,p.operatorIds(),p.keeperId(),null,p.inspectorId(),p.reviewerId(),r.workOrderId(),batch,version,false,null,null,g.lines(),r.itemId(),r.processId());}
  public Map<String,Object> submit(Request r){
   permit("metal:warehouse-order:add");InboundSubmissionRules.validate(r);scope.check(r.factoryId());scope.lockFactories(List.of(r.factoryId()));

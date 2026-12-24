@@ -29,8 +29,8 @@ test('draft replaces stale form with configured form',async({page,baseURL})=>{
 })
 test('CSV rejects missing configuration and uses material form',async({page,baseURL})=>{
  await setup(page,baseURL!);const dialog=await newReceipt(page)
- const headers=['库存ID','物料ID','产品ID','原领料明细ID','料权客户ID(工厂填0)','净重(g)','数量(件)','参考完工件数','工厂料实测归还重量(g)','纯度(%)','形态(POWDER/UNTREATED/METAL)','外部来源凭证','已完成工序ID(分号分隔)','备注']
- const upload=async(id:string)=>dialog.locator('input[type=file]').setInputFiles({name:'test.csv',mimeType:'text/csv',buffer:Buffer.from(csvText(headers,[['',id,'','','0','1','','','','','METAL','','','']]))})
+ const headers=['库存ID','库存份额ID','物料ID','产品ID','原领料明细ID','料权客户ID(工厂填0)','净重(g)','数量(件)','参考完工件数','工厂料实测归还重量(g)','纯度(%)','形态(POWDER/UNTREATED/METAL)','外部来源凭证','已完成工序ID(分号分隔)','备注']
+ const upload=async(id:string)=>dialog.locator('input[type=file]').setInputFiles({name:'test.csv',mimeType:'text/csv',buffer:Buffer.from(csvText(headers,[['','',id,'','','0','1','','','','','METAL','','','']]))})
  await upload('4');await expect(dialog).toContainText('该物料未配置有效物料形态');await expect(dialog.getByRole('cell',{name:'M4 缺失形态',exact:true})).toHaveCount(0)
  await upload('1');const saved=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/metal/storage-orders'));await dialog.getByRole('button',{name:'保存草稿',exact:true}).click();expect((await saved).postDataJSON().lines[0].form).toBe('POWDER')
 })

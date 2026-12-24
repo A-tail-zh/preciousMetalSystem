@@ -8,7 +8,7 @@ class AuditRecorderTest{
  @Test void metalRuleRecordUsesItsMetalIdForBothSnapshots(){
   var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(List.of(new LinkedHashMap<>(Map.of("metal_type_id",2L,"density",new java.math.BigDecimal("21.46"),"version",1))));
   var c=new AuditContext();c.path="/metal/quote-rule";c.verb="PUT";c.actorId=1L;
-  var one=java.math.BigDecimal.ONE;var body=new com.ruoyi.metal.catalog.MetalQuoteRule(2L,new java.math.BigDecimal("21.455"),one,one,one,one,0);
+  var one=java.math.BigDecimal.ONE;var body=new com.ruoyi.metal.catalog.MetalQuoteRule(2L,one,one,one,"WEIGHT","WEIGHT",0);
   var recorder=new AuditRecorder(jdbc,mock(PlatformTransactionManager.class));
   assertEquals(Set.of("2"),recorder.snapshot(c,body,null).keySet());assertEquals(Set.of("2"),recorder.snapshot(c,body,null).keySet());assertEquals("2",c.businessCode);assertEquals("metal_type_quote_rule",c.objectType);assertTrue(c.factories.isEmpty());
   verify(jdbc,times(2)).queryForList("SELECT * FROM metal_type_quote_rule WHERE metal_type_id=?",2L);
@@ -27,7 +27,7 @@ class AuditRecorderTest{
  @Test void createdProcessTypeUsesReturnedIdAndDatabaseFactory(){
   var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(List.of(new LinkedHashMap<>(Map.of("type_id",12L,"factory_id",7L,"type_name","打磨"))));
   var c=new AuditContext();c.path="/metal/process/types";c.actorId=1L;
-  assertEquals(Set.of("12"),new AuditRecorder(jdbc,mock(PlatformTransactionManager.class)).snapshot(c,Map.of("name","打磨"),Map.of("id","12")).keySet());assertEquals(Set.of(7L),c.factories);verify(jdbc).queryForList("SELECT * FROM metal_process_type WHERE type_id=?",12L);
+  assertEquals(Set.of("12"),new AuditRecorder(jdbc,mock(PlatformTransactionManager.class)).snapshot(c,Map.of("name","打磨"),Map.of("id","12")).keySet());assertEquals(Set.of(7L),c.factories);verify(jdbc).queryForList("SELECT type_id id,factory_id,type_name name,version,create_by,create_time,update_by,update_time FROM metal_process_type WHERE type_id=?",12L);
  }
  @Test void deletedMetalRuleKeepsBeforeAndAfterAuditEvidence(){
   var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(List.of(new LinkedHashMap<>(Map.of("metal_type_id",2L,"del_flag","0","version",4))),List.of(new LinkedHashMap<>(Map.of("metal_type_id",2L,"del_flag","2","version",5))));

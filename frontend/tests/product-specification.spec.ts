@@ -8,11 +8,14 @@ test('product specification is derived, persisted and fully displayed',async({pa
  const dimensions={innerDiameter:'10',outerDiameter:'12',wallThickness:'0.2',innerHeight:'8',bottomThickness:'0.3'};
  const expected='内径10cm；外径12cm；壁厚0.2cm；内高8cm；底厚0.3cm';
  try{
-  id=String(ok(await api('/metal/product',token,'POST',{factoryId:fixture.factoryA,code,name:fixture.prefix+'尺寸回显验收',metalTypeId:fixture.metalA,calculationVersion:2,productType:'弧底',dimensions,processes:[],specification:'不应保存的手填型号'})).id);
+  id=String(ok(await api('/metal/product',token,'POST',{factoryId:fixture.factoryA,code,name:fixture.prefix+'尺寸回显验收',metalTypeId:fixture.metalA,calculationVersion:2,productType:'弧底',dimensions,processes:[{processId:fixture.processB,loss:'0.3',lossUnit:'PERCENT',measurementMode:'PIECE'}],storageConfiguration:{steps:[{processId:fixture.processB,outputCategory:'PRODUCT',measurementMode:'PIECE'}]},specification:'不应保存的手填型号'})).id);
   fixture.made.products.push(id);const detail=ok(await api('/metal/product/'+id,token)).data;expect(detail.specification).toBe(expected);
   expect(Buffer.from(sql('SELECT HEX(specification) FROM metal_product WHERE product_id='+id),'hex').toString('utf8')).toBe(expected);
   await context.addCookies([{name:'Admin-Token',value:token,url:process.env.TEST_FRONTEND_BASE_URL!}]);
-  await page.goto('/metal/product');const row=page.locator('.master-table .el-table__row').filter({hasText:code});
+  await page.goto('/metal/product');
+  const factory=page.getByRole('search').getByRole('combobox',{name:'所属工厂',exact:true});await factory.fill(fixture.prefix+'厂A');
+  await page.locator(`[id="${await factory.getAttribute('aria-controls')}"]`).getByRole('option',{name:fixture.prefix+'厂A',exact:true}).click();
+  const row=page.locator('.master-table .el-table__row').filter({hasText:code});
   await expect(row).toContainText(expected);await row.getByRole('button',{name:'查看',exact:true}).click();
   let dialog=page.getByRole('dialog',{name:'查看产品',exact:true});await expect(dialog.locator('.product-specification-input textarea')).toHaveValue(expected);
   const item=dialog.locator('.el-form-item').filter({hasText:'规格型号'});await expect(item.locator('textarea')).toHaveCount(1);await expect(item.locator('textarea')).toBeDisabled();

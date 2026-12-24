@@ -32,11 +32,10 @@ class AuditServiceAspectTest{
   var recorder=mock(AuditRecorder.class);var manager=new ProbeTransactionManager();
   var inbound=proxy(new com.ruoyi.metal.service.InboundSubmissionService(jdbc,scope,warehouse),recorder,manager);
   var outbound=proxy(new com.ruoyi.metal.service.OutboundSubmissionService(jdbc,scope,warehouse,drafts),recorder,manager);
-  var workflow=proxy(new com.ruoyi.metal.service.WarehouseWorkflowService(jdbc,scope,warehouse,mock(com.ruoyi.metal.service.WarehouseImportService.class),drafts),recorder,manager);
   var c=new AuditContext();c.path="/metal/warehouse-order/inbound-submissions";c.verb="POST";c.title="多仓入库";AuditContext.CURRENT.set(c);
   try{
-   assertFalse(inbound.hasRequest("probe-in"));assertFalse(outbound.hasRequest("probe-out"));assertFalse(workflow.legacyBatch(1L,null,null));
-   verifyNoInteractions(recorder);assertFalse(c.logged);assertEquals(List.of(true,true,true),manager.readOnlyTransactions);
+   assertFalse(inbound.hasRequest("probe-in"));assertFalse(outbound.hasRequest("probe-out"));
+   verifyNoInteractions(recorder);assertFalse(c.logged);assertEquals(List.of(true,true),manager.readOnlyTransactions);
   }finally{AuditContext.CURRENT.remove();TransactionSynchronizationManager.clear();}
  }
  @SuppressWarnings("unchecked") private <T>T proxy(T target,AuditRecorder recorder,ProbeTransactionManager manager){

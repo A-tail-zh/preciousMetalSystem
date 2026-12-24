@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Uses the guarded disposable 3323 schema; each scenario rolls back its synthetic business data. */
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUCTION_BATCH_P4_TEST_JDBC_URL", matches=ProductionBatchP4MysqlTest.ISOLATED_URL)
 class AutomaticBatchFlowMysqlTest extends ProductionBatchP4MysqlTest {
  Map<String,Object> automaticIssue(long stock,long slice,String weight,int quantity,int step,Long original){
   var l=line(weight,quantity);l.put("stockId",String.valueOf(stock));l.put("stockSliceId",String.valueOf(slice));l.put("reservationLineId",UUID.randomUUID().toString());l.put("sliceVersion",jdbc.queryForObject("SELECT version FROM metal_storage_batch_slice WHERE id=?",Integer.class,slice));l.put("stockVersion",jdbc.queryForObject("SELECT version FROM metal_storage_stock WHERE id=?",Integer.class,stock));
@@ -113,14 +114,24 @@ class AutomaticBatchFlowMysqlTest extends ProductionBatchP4MysqlTest {
  @Test @org.junit.jupiter.api.Order(1) void automaticReversalSubtractsOutputAndRawReturnSettlesActualRemainder(){
   login();tx.executeWithoutResult(status->{seedCurrentBusiness();long raw=rawStock();var issued=automaticIssue(raw,slice(raw,0),"300.00",30,1,null);long original=id(issued.get("id")),e=id(issued.get("executionId"));var received=post(receipt(original,"100.00",10,false));
    var reverse=command();reverse.put("version",received.get("version"));reverse.put("reviewRound",received.get("reviewRound"));reverse.put("reviewerId","1");reverse.put("reason","isolated reverse measured output");approve(orders().action(id(received.get("id")),"reverse",reverse));assertEquals(0,jdbc.queryForObject("SELECT output_quantity FROM metal_production_execution WHERE id=?",Integer.class,e));
-   var returned=line("100.00",10);returned.put("stockId",String.valueOf(raw));returned.put("stockSliceId",String.valueOf(slice(raw,0)));returned.put("issueLineId",StorageSupport.maps(issued.get("lines")).get(0).get("id"));var ret=document("RAW_RETURN",List.of(returned));ret.put("sourceOutboundId",String.valueOf(original));post(ret);post(receipt(original,"200.00",20,true));assertEquals("CLOSED",jdbc.queryForObject("SELECT status FROM metal_production_execution WHERE id=?",String.class,e));assertEquals(new BigDecimal("100.00"),jdbc.queryForObject("SELECT returned_weight FROM metal_production_execution WHERE id=?",BigDecimal.class,e));assertAllBalanced();status.setRollbackOnly();});
+   var returned=line("100.00",10);returned.put("stockId",String.valueOf(raw));returned.put("stockSliceId",String.valueOf(slice(raw,0)));returned.put("issueLineId",StorageSupport.maps(issued.get("lines")).get(0).get("id"));var ret=document("RAW_RETURN",List.of(returned));ret.put("sourceOutboundId",String.valueOf(original));post(ret);post(receipt(original,"200.00",20,true));var options=new ProductionExecutionService(jdbc,scope()).sourceOutboundOptions(F);
+   var closed=options.stream().filter(option->String.valueOf(original).equals(option.get("id"))).findFirst().orElseThrow();
+   assertEquals(false,closed.get("available"));assertNotNull(closed.get("unavailableReason"));
+   assertEquals("CLOSED",jdbc.queryForObject("SELECT status FROM metal_production_execution WHERE id=?",String.class,e));assertEquals(new BigDecimal("100.00"),jdbc.queryForObject("SELECT returned_weight FROM metal_production_execution WHERE id=?",BigDecimal.class,e));assertAllBalanced();status.setRollbackOnly();});
  }
  @Test @org.junit.jupiter.api.Order(1000) void automaticConcurrentReplayCreatesOneIdentityAndReleaseCancelsEmptyWork()throws Exception {
-  login();long raw=tx.execute(status->{seedCurrentBusiness();return rawStock();});
+  login();
+  long raw=tx.execute(status->{
+   if(!jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM metal_production_order WHERE id=? AND factory_id=?)",Boolean.class,ORDER,F)){
+    seedCurrentBusiness();
+   }
+   return rawStock();
+  });
+  long batchCount=jdbc.queryForObject("SELECT COUNT(*) FROM metal_production_batch WHERE factory_id=?",Long.class,F);
   var body=dispatchReservation(raw,slice(raw,0),"100.00",10);body.put("type","PRODUCTION_OUT");body.put("executionMode","NEW");body.put("orderId",String.valueOf(ORDER));body.put("orderItemId",String.valueOf(ITEM));body.put("orderStepId","98011");body.put("processorId","1");StorageSupport.maps(body.get("lines")).get(0).put("allocations",List.of(Map.of("ownerId","0","weight","100.00","quantity",10)));
   var pool=java.util.concurrent.Executors.newFixedThreadPool(2);try{
    var a=pool.submit(()->{login();return tx.execute(status->reservations().replace(body));});var b=pool.submit(()->{login();return tx.execute(status->reservations().replace(body));});var first=a.get(20,java.util.concurrent.TimeUnit.SECONDS);assertEquals(first.get("executionId"),b.get(20,java.util.concurrent.TimeUnit.SECONDS).get("executionId"));
-   assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM metal_production_batch WHERE factory_id=?",Integer.class,F));tx.executeWithoutResult(status->{var release=command();release.put("reservationVersion",first.get("version"));reservations().change(body.get("sessionId").toString(),"release",release);assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM metal_production_execution WHERE id=?",String.class,id(first.get("executionId"))));assertEquals("CANCELLED",jdbc.queryForObject("SELECT lifecycle FROM metal_production_batch WHERE id=?",String.class,id(first.get("batchId"))));});
+   assertEquals(batchCount+1,jdbc.queryForObject("SELECT COUNT(*) FROM metal_production_batch WHERE factory_id=?",Long.class,F));tx.executeWithoutResult(status->{var release=command();release.put("reservationVersion",first.get("version"));reservations().change(body.get("sessionId").toString(),"release",release);assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM metal_production_execution WHERE id=?",String.class,id(first.get("executionId"))));assertEquals("CANCELLED",jdbc.queryForObject("SELECT lifecycle FROM metal_production_batch WHERE id=?",String.class,id(first.get("batchId"))));});
   }finally{pool.shutdownNow();}
  }
 

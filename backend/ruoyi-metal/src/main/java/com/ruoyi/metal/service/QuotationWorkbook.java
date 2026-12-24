@@ -20,8 +20,8 @@ public final class QuotationWorkbook {
             int start=row;
             List<String> lines=new ArrayList<>();Map<?,?> dims=(Map<?,?>)item.get("dimensions");
             for(Object field:(List<?>)item.get("dimensionFields")){Map<?,?> f=(Map<?,?>)field;lines.add(f.get("label")+"："+dims.get(f.get("key"))+f.get("unit"));}
-            for(var field:List.of(new String[]{"powderWeight","来料粉料重量（g）"},new String[]{"nonPowderWeight","来料非粉料重量（g）"},new String[]{"lossWeight","理论损失重量（g）"},new String[]{"unitWeight","单件理论重量（g）"},new String[]{"totalWeight","总理论重量（g）"}))if(item.get(field[0])!=null)lines.add(field[1]+"："+item.get(field[0]));
-            for(var field:List.of(new String[]{"lossAmount","损失费用（元）"},new String[]{"totalPrice","商品金额（元）"}))lines.add(field[1]+"："+item.get(field[0]));
+            for(var field:List.of(new String[]{"lossRate","理论损耗率（%）"},new String[]{"lossWeight","理论损耗重量（g）"},new String[]{"unitWeight","单件理论重量（g）"},new String[]{"totalWeight","成品总净重（g）"}))if(item.get(field[0])!=null)lines.add(field[1]+"："+item.get(field[0]));
+            for(var field:List.of(new String[]{"feeUnitName","计费类别"},new String[]{"processingPrice","PIECE".equals(item.get("feeUnit"))?"加工单价（元/件）":"加工单价（元/g）"},new String[]{"advanceWeight","预计欠料重量（g）"},new String[]{"metalPrice","金属单价（元/g）"},new String[]{"processingAmount","加工费（元）"},new String[]{"materialAmount","材料费（元）"},new String[]{"lossAmount","历史损失费用（元）"},new String[]{"totalPrice","商品金额（元）"}))if(item.get(field[0])!=null)lines.add(field[1]+"："+item.get(field[0]));
             for(String text:lines){var r=sheet.createRow(row);r.setHeightInPoints(28);var cell=r.createCell(0);cell.setCellStyle(style);cell.setCellValue(text);sheet.addMergedRegion(new CellRangeAddress(row,row,0,4));row++;}
             var anchor=book.getCreationHelper().createClientAnchor();anchor.setCol1(5);anchor.setCol2(10);anchor.setRow1(start);anchor.setRow2(start+14);anchor.setAnchorType(ClientAnchor.AnchorType.MOVE_AND_RESIZE);
             var picture=sheet.createDrawingPatriarch().createPicture(anchor,book.addPicture(image.apply(index),Workbook.PICTURE_TYPE_PNG));picture.resize(0.4);

@@ -46,20 +46,12 @@ class ProductionSourceRegressionTest {
   var report=(Map<?,?>)method.invoke(new ProductionExecutionService(jdbc,mock(FactoryScope.class)),7L);
   assertEquals("0.00",report.get("originalReturnWeight"));assertEquals("2.99",report.get("intermediateStockWeight"));assertEquals("0.00",report.get("balanceDifferenceWeight"));
  }
- @Test void cyclicOrEmptyIntermediateSourceFailsInsteadOfInventingComposition() throws Exception {
-  for(boolean cycle:List.of(true,false)){
-   var jdbc=mock(JdbcTemplate.class);
-   when(jdbc.queryForObject("SELECT order_id FROM metal_production_execution WHERE id=?",Long.class,1L)).thenReturn(7L);
-   when(jdbc.queryForObject("SELECT order_id FROM metal_production_execution WHERE id=?",Long.class,2L)).thenReturn(7L);
-   when(jdbc.queryForObject("SELECT processing_type FROM metal_production_order WHERE id=?",String.class,7L)).thenReturn("DIRECT_CUSTOM");
-   var input=Map.<String,Object>of("weight","50.00","customer_weight","25.00","factory_weight","25.00","origin_order_id",7L,"identity_snapshot","{\"sourceExecutionId\":\""+(cycle?"1":"2")+"\"}");
-   when(jdbc.queryForList(startsWith("SELECT ev.*,st.origin_order_id"),eq(1L))).thenReturn(List.of(input));
-   when(jdbc.queryForList(startsWith("SELECT ev.*,st.origin_order_id"),eq(2L))).thenReturn(List.of());
-   var method=ProductionExecutionService.class.getDeclaredMethod("netSources",long.class);method.setAccessible(true);
-   var failure=assertThrows(java.lang.reflect.InvocationTargetException.class,()->method.invoke(new ProductionExecutionService(jdbc,mock(FactoryScope.class)),1L));
-   assertInstanceOf(com.ruoyi.common.exception.ServiceException.class,failure.getCause());
-   assertTrue(failure.getCause().getMessage().contains(cycle?"循环":"缺少"));
-  }
+ @Test void cyclicInputIsRejectedBeforeRecordingSources() {
+  var jdbc=mock(JdbcTemplate.class);
+  when(jdbc.queryForList(startsWith("SELECT DISTINCT execution_id"),eq(Long.class),eq(7L),eq(9L))).thenReturn(List.of(2L));
+  when(jdbc.queryForList(startsWith("SELECT DISTINCT COALESCE"),eq(Long.class),eq(7L),eq(2L))).thenReturn(List.of(1L));
+  assertTrue(assertThrows(com.ruoyi.common.exception.ServiceException.class,
+      ()->new ProductionSourceBalances(jdbc).requireAcyclicInput(7L,1L,9L)).getMessage().contains("循环"));
  }
  @Test void emptyOrderPurityDoesNotRestrictStockPurityOrSkipMetalAndSpecificationChecks(){
   var target=new HashMap<String,Object>(Map.of("metalTypeId","25","specification","统一规格"));
@@ -81,24 +73,9 @@ class ProductionSourceRegressionTest {
   source.put("purity","99.00");source.put("specification","其他规格");assertFalse(ProductionExecutionService.matchesSemiIdentity(source,target));
   source.put("specification","统一规格");source.put("metalTypeId","26");assertFalse(ProductionExecutionService.matchesSemiIdentity(source,target));
  }
- @Test void intermediateUsesFinalSourceBalanceAfterPartialOutputAndLaterReturn() throws Exception {
-  for(String type:List.of("DIRECT_CUSTOM","SHORTAGE_CUSTOM","MATERIAL_CUSTOM")){
-   var jdbc=mock(JdbcTemplate.class);
-   when(jdbc.queryForObject("SELECT order_id FROM metal_production_execution WHERE id=?",Long.class,1L)).thenReturn(7L);
-   when(jdbc.queryForObject("SELECT order_id FROM metal_production_execution WHERE id=?",Long.class,2L)).thenReturn(7L);
-   when(jdbc.queryForObject("SELECT processing_type FROM metal_production_order WHERE id=?",String.class,7L)).thenReturn(type);
-   var original=Map.<String,Object>of("weight","100.00","customer_weight","50.00","factory_weight","50.00","document_id",10L,"line_id",11L,"origin_order_id",0L);
-   var inherited=Map.<String,Object>of("weight","50.00","customer_weight","25.00","factory_weight","25.00","document_id",20L,"line_id",21L,"origin_order_id",7L,"identity_snapshot","{\"sourceExecutionId\":\"1\",\"originOutputWeight\":\"50.00\"}");
-   when(jdbc.queryForList(startsWith("SELECT ev.*,st.origin_order_id"),eq(1L))).thenReturn(List.of(original));
-   when(jdbc.queryForList(startsWith("SELECT ev.*,st.origin_order_id"),eq(2L))).thenReturn(List.of(inherited));
-   when(jdbc.queryForMap(startsWith("SELECT COALESCE(SUM(returned_weight)"),eq(10L),eq(11L))).thenReturn(Map.of("returned_weight","50.00","factory_returned_weight","50.00"));
-   when(jdbc.queryForMap(startsWith("SELECT COALESCE(SUM(returned_weight)"),eq(20L),eq(21L))).thenReturn(Map.of("returned_weight","10.00","factory_returned_weight","0.00"));
-   var service=new ProductionExecutionService(jdbc,mock(FactoryScope.class));
-   var method=ProductionExecutionService.class.getDeclaredMethod("netSources",long.class);method.setAccessible(true);
-   assertEquals(List.of(new BigDecimal("40.00"),new BigDecimal("0.00")),method.invoke(service,2L),type);
-   // Reversing the original return restores the downstream composition as well.
-   when(jdbc.queryForMap(startsWith("SELECT COALESCE(SUM(returned_weight)"),eq(10L),eq(11L))).thenReturn(Map.of("returned_weight","0.00","factory_returned_weight","0.00"));
-   assertEquals(List.of(new BigDecimal("20.00"),new BigDecimal("20.00")),method.invoke(service,2L),type);
-  }
+ @Test void positiveExecutionBalanceRequiresSourceRows() {
+  var jdbc=mock(JdbcTemplate.class);
+  when(jdbc.queryForList(startsWith("SELECT input_weight,carry_in_weight"),eq(1L))).thenReturn(List.of(Map.of("input_weight","1.00","carry_in_weight","0.00")));
+  assertTrue(assertThrows(com.ruoyi.common.exception.ServiceException.class,()->new ProductionSourceBalances(jdbc).net(1L)).getMessage().contains("缺少已确认来源"));
  }
 }

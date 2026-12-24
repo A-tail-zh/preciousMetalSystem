@@ -1,14 +1,15 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import java.util.*;
 import com.alibaba.fastjson2.JSON;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.metal.catalog.RawOriginRequests.Verification;
 import com.ruoyi.metal.security.FactoryScope;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
@@ -49,11 +50,11 @@ public class RawOriginService {
     }
     public static void requireSmelting(Map<String,Object> inventory, long metalId,boolean iridium) {
         requireMetal(inventory,metalId);
-        if(!"RAW".equals(inventory.get("category"))) throw fail("融定须领用合格原料");
+        if(!"RAW".equals(inventory.get("category"))) throw fail("熔锭须领用合格原料");
         String washing=text(inventory.get("washing_status"));
         if("PASSED".equals(washing) && !isPowder(inventory)) return;
         if("EXEMPT".equals(washing) && "NATIVE".equals(inventory.get("powder_origin")) && iridium && isPowder(inventory)) return;
-        throw fail("原料尚未通过酸洗或来源核对，不能融定");
+        throw fail("原料尚未通过酸洗或来源核对，不能熔锭");
     }
 
     public static void requirePostProcess(Map<String,Object> inventory) {
@@ -62,7 +63,7 @@ public class RawOriginService {
         if(number(inventory.get("origin_processing_policy_version"))>=2
                 && "SETTLED".equals(inventory.get("origin_batch_status"))
                 && Set.of("SEMI","FINISHED").contains(text(inventory.get("origin_output_stage")))) return;
-        throw fail("半成品融定依据尚未核对，不能后加工");
+        throw fail("半成品熔锭依据尚未核对，不能后加工");
     }
 
     public String verify(long inventoryId, Verification request) {
@@ -94,7 +95,7 @@ public class RawOriginService {
                 || !Set.of("EXEMPT","PASSED","REQUIRED","UNVERIFIED").contains(text(washing))) throw fail("来源或酸洗资格无效");
         String smelting=request.smeltingStatus()==null?text(inventory.get("smelting_status")):request.smeltingStatus();
         if(smelting.isEmpty()) smelting="UNVERIFIED";
-        if(!Set.of("UNVERIFIED","PASSED").contains(smelting)) throw fail("融定资格无效");
+        if(!Set.of("UNVERIFIED","PASSED").contains(smelting)) throw fail("熔锭资格无效");
         if("RECYCLED".equals(inventory.get("powder_origin")) && !"RECYCLED".equals(origin)) throw fail("已知回收来源不能改为其他来源");
         long metal=number(inventory.get("metal_type_id_snapshot"));
         if(metal==0) metal=number(inventory.get("metal_type_id"));
@@ -112,13 +113,11 @@ public class RawOriginService {
                 inventory.get("powder_origin"),origin,inventory.get("washing_status"),washing,
                 inventory.get("smelting_status"),smelting,inventory.get("origin_policy_version"),2,request.version()};
         var key=new GeneratedKeyHolder();
-        try {
-            jdbc.update(connection->{
+        jdbc.update(connection->{
                 var statement=connection.prepareStatement("INSERT INTO metal_inventory_origin_verification(inventory_id,factory_id,request_id,request_hash,actor_id,actor_name,evidence,old_powder_origin,new_powder_origin,old_washing_status,new_washing_status,old_smelting_status,new_smelting_status,old_origin_policy_version,new_origin_policy_version,inventory_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",java.sql.Statement.RETURN_GENERATED_KEYS);
                 for(int i=0;i<values.length;i++) statement.setObject(i+1,values[i]);
                 return statement;
             },key);
-        } catch(DuplicateKeyException duplicate) { throw new ServiceException("来源核对请求编号已被使用，请刷新后重试",409); }
         long verificationId=Objects.requireNonNull(key.getKey()).longValue();
         int changed=jdbc.update("UPDATE metal_inventory SET powder_origin=?,washing_status=?,smelting_status=?,origin_policy_version=2,origin_verification_id=?,version=version+1,update_time=NOW() WHERE inventory_id=? AND version=?",origin,washing,smelting,verificationId,inventoryId,request.version());
         if(changed!=1) throw new ServiceException("库存版本已变化，请刷新后重试",409);
@@ -143,12 +142,12 @@ public class RawOriginService {
                         && Set.of("SEMI","FINISHED").contains(text(batch.get("output_stage")));
             }
         }
-        // 旧库存的书面历史依据保存在独立审计，不补造酸洗报工或融定批次。
+        // 旧库存的书面历史依据保存在独立审计，不补造酸洗报工或熔锭批次。
         if(number(inventory.get("origin_policy_version"))>=2) {
             if("RAW".equals(inventory.get("category")) && "PASSED".equals(washing) && !washed && !"PASSED".equals(inventory.get("washing_status"))) throw fail("新原料缺少有效酸洗依据");
-            if("PASSED".equals(smelting) && !melted && !"PASSED".equals(inventory.get("smelting_status"))) throw fail("新库存缺少有效融定依据");
+            if("PASSED".equals(smelting) && !melted && !"PASSED".equals(inventory.get("smelting_status"))) throw fail("新库存缺少有效熔锭依据");
         }
-        if("RAW".equals(inventory.get("category")) && "PASSED".equals(smelting)) throw fail("原料不能核对为已融定半成品");
+        if("RAW".equals(inventory.get("category")) && "PASSED".equals(smelting)) throw fail("原料不能核对为已熔锭半成品");
     }
 
     public record HistoryContext(List<Map<String,Object>> history,long version) {}
@@ -181,11 +180,9 @@ public class RawOriginService {
     private static String text(Object value) { return value==null?"":value.toString(); }
     private static ServiceException fail(String message) { return new ServiceException(message); }
     private static void uuid(String id) {
-        try { if(!UUID.fromString(id).toString().equals(id)) throw new IllegalArgumentException(); }
-        catch(Exception invalid) { throw fail("来源核对请求编号须为UUID"); }
+        if(id==null||!id.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))throw fail("来源核对请求编号须为UUID");
     }
     private static String hash(long inventoryId,Verification request) {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.toJSONString(List.of(inventoryId,request)).getBytes(StandardCharsets.UTF_8))); }
-        catch(Exception failure) { throw new IllegalStateException(failure); }
+        return DigestUtils.sha256Hex(JSON.toJSONString(List.of(inventoryId,request)).getBytes(StandardCharsets.UTF_8));
     }
 }

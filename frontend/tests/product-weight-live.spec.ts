@@ -19,8 +19,8 @@ test('real eight-type forms calculate, save, preserve legacy data and convert ex
  const choose=async(label:string,value:string)=>{await page.getByRole('dialog').getByRole('combobox',{name:new RegExp(label+'$')}).press('ArrowDown');await page.getByRole('option',{name:value,exact:true}).click()}
  try{
   original=ok(await api('/metal/volume-rule?factoryId='+f.factoryA,f.admin)).data;ok(await api('/metal/volume-rule?factoryId='+f.factoryA,f.admin,'PUT',{factoryId:f.factoryA,piValue:'3.14',curvedBottomFactor:'1.03',version:original.version}))
-  const metal=String(ok(await api('/metal/metal-types',f.admin,'POST',{factoryId:f.factoryA,name:f.prefix+'页面金属'})).id);f.made.metalTypes.push(metal)
-  ok(await api('/metal/quote-rule',f.admin,'PUT',{metalTypeId:metal,version:0,density:'22.65',powderPrice:'0',nonPowderPrice:'0',shortagePrice:'0',lossPrice:'0'}))
+  const metal=String(ok(await api('/metal/metal-types',f.admin,'POST',{factoryId:f.factoryA,name:f.prefix+'页面金属',density:'22.65'})).id);f.made.metalTypes.push(metal)
+  ok(await api('/metal/quote-rule',f.admin,'PUT',{metalTypeId:metal,version:1,density:'22.65',materialPrice:'0',materialFeeUnit:'WEIGHT',shortageFeeUnit:'WEIGHT',shortagePrice:'0',metalPrice:'0'}))
   await page.route('**/dev-api/**',async route=>{const u=new URL(route.request().url());const response=await route.fetch({url:process.env.TEST_API_BASE_URL+u.pathname.replace('/dev-api','')+u.search});await route.fulfill({response})})
   await context.addCookies([{name:'Admin-Token',value:f.admin,url:baseURL!}]);await page.goto('/metal/product')
   for(const [index,[type,fields,volume,weight]] of samples.entries()){

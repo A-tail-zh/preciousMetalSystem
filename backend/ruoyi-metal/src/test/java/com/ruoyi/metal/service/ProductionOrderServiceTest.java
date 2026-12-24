@@ -10,6 +10,41 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProductionOrderServiceTest {
+    @Test void unchangedShortageRowsUseEachOrderSnapshotOnceAndNewRowsUseFactoryCatalog(){
+        var jdbc=mock(JdbcTemplate.class);
+        var service=new ProductionOrderService(jdbc,mock(FactoryScope.class));
+        String snapshot="""
+                [{"materialId":"4","netWeight":"5.00","quantity":3,"name":"旧料名","measurementMode":"PIECE"}]
+                """;
+        var retained=new ProductionOrderService.ShortageMaterial(4L,"5",3);
+        assertEquals("旧料名",service.shortageSnapshots(8L,List.of(retained),snapshot).get(0).get("name"));
+        verifyNoInteractions(jdbc);
+        // The original row can survive catalog retirement. Adding the same retired material must still fail.
+        assertThrows(ServiceException.class,()->service.shortageSnapshots(8L,List.of(retained,retained),snapshot));
+        verify(jdbc).queryForList(contains("material_id=? AND factory_id=? AND del_flag='0' FOR UPDATE"),eq(4L),eq(8L));
+        var changed=new ProductionOrderService.ShortageMaterial(4L,"4.99",3);
+        assertThrows(ServiceException.class,()->service.shortageSnapshots(8L,List.of(changed),snapshot));
+    }
+    @Test void frozenLossUsesEachOccurrenceAndLeavesNewProcessesAtCurrentValues(){
+        var steps=new ArrayList<Map<String,Object>>();
+        for(String process:List.of("5","5","7"))steps.add(new HashMap<>(Map.of("processId",process,"loss","9.100","lossUnit","PERCENT")));
+        ProductionOrderService.preserveLoss(steps,List.of(
+                Map.of("process_id",5,"snapshot","{\"loss\":\"0.000012\",\"lossUnit\":\"PERCENT\"}"),
+                Map.of("process_id",5,"snapshot","{\"loss\":\"2\",\"lossUnit\":\"PERCENT\"}")));
+        assertEquals("0.000012",steps.get(0).get("loss"));
+        assertEquals("PERCENT",steps.get(0).get("lossUnit"));
+        assertEquals("2",steps.get(1).get("loss"));
+        assertEquals("PERCENT",steps.get(1).get("lossUnit"));
+        assertEquals("9.100",steps.get(2).get("loss"));
+        assertThrows(ServiceException.class, () -> ProductionOrderService.preserveLoss(steps, List.of(Map.of("process_id",5,"snapshot","{}"))));
+    }
+
+    @Test void mixedOrderLineCannotMoveOrBeDeleted(){
+        var jdbc=mock(JdbcTemplate.class);
+        when(jdbc.queryForList(startsWith("SELECT o.order_no FROM metal_production_order_item"),eq(7L))).thenReturn(List.of(Map.of("order_no","GD123")));
+        assertTrue(assertThrows(ServiceException.class,()->WorkOrderReferences.lineMove(jdbc,7L)).getMessage().contains("GD123"));
+        assertTrue(assertThrows(ServiceException.class,()->WorkOrderReferences.lineDelete(jdbc,7L)).getMessage().contains("GD123"));
+    }
     @Test void successfulEditReplayPrecedesChecksAgainstLaterOrderChanges() throws Exception {
         var jdbc=mock(JdbcTemplate.class);var scope=mock(FactoryScope.class);
         when(scope.isAdmin()).thenReturn(true);when(scope.resolveFactory(8L)).thenReturn(8L);
@@ -21,6 +56,8 @@ class ProductionOrderServiceTest {
             security.when(com.ruoyi.common.utils.SecurityUtils::getUserId).thenReturn(1L);
             var result=new ProductionOrderService(jdbc,scope).edit(7L,new ProductionOrderService.Edit(0,input));
             assertEquals("7",result.get("id"));assertEquals(true,result.get("replayed"));
+            var rowLines=new ProductionOrderService.Create(8L,input.requestId(),3L,"DIRECT_CUSTOM",null,null,"2026-11-10",2L,List.of(new ProductionOrderService.Item(4L,1,List.of(),1L,null)),List.of());
+            assertEquals(true,new ProductionOrderService(jdbc,scope).edit(7L,new ProductionOrderService.Edit(0,rowLines)).get("replayed"));
             assertTrue(mockingDetails(jdbc).getInvocations().stream().allMatch(i->i.getMethod().getName().equals("queryForList")&&i.getArgument(0).toString().startsWith("SELECT action,request_hash")));
         }
     }

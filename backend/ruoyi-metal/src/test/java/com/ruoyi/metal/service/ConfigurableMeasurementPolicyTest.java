@@ -36,6 +36,6 @@ class ConfigurableMeasurementPolicyTest {
         var jdbc=mock(JdbcTemplate.class);
         when(jdbc.queryForObject(anyString(),eq(String.class),eq(11L))).thenReturn("{\"measurementPolicyVersion\":3}");
         assertTrue(configurable(jdbc,Map.of("item_id",11L)));
-        assertFalse(configurable(jdbc,Map.of()));
+        assertThrows(com.ruoyi.common.exception.ServiceException.class, () -> configurable(jdbc,Map.of()));
     }
 }

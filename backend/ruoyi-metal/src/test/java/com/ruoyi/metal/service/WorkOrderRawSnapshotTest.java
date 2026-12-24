@@ -66,8 +66,8 @@ class WorkOrderRawSnapshotTest {
  }
  private boolean createEligibility(boolean raw,boolean enabled)throws Exception{
   var jdbc=database(raw?"酸洗":"融定");var products=mock(ProductService.class);
-  var product=new ProductRecord();product.setCode("P4");product.setName("产品");product.setCategory("铱杆实心");product.setDimensions(Map.of("diameter","1"));product.setMetalTypeId(1L);
-  var process=new ProductStep();process.setProcessId(5L);process.setProcessName("融定");process.setLoss(BigDecimal.ONE);product.setProcesses(List.of(process));when(products.detail(4L)).thenReturn(product);
+  var product=new ProductRecord();product.setCalculationVersion(2);product.setCode("P4");product.setName("产品");product.setCategory("铱杆");product.setProductType("杆");product.setMetalTypeName("铱");product.setDimensions(Map.of("innerDiameter","0","outerDiameter","1","length","2"));product.setMetalTypeId(1L);
+  var process=new ProductStep();process.setProcessId(5L);process.setProcessName("融定");process.setLoss(BigDecimal.ONE);process.setLossUnit("PERCENT");product.setProcesses(List.of(process));when(products.detail(4L)).thenReturn(product);
   when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("actor_id",7L,"order_no","WO1"));
   when(jdbc.queryForObject(anyString(),eq(String.class),any(Object[].class))).thenReturn("工厂");
   when(jdbc.update(any(PreparedStatementCreator.class),any(KeyHolder.class))).thenAnswer(call->{call.<KeyHolder>getArgument(1).getKeyList().add(new HashMap<>(Map.of("GENERATED_KEY",100L)));return 1;});

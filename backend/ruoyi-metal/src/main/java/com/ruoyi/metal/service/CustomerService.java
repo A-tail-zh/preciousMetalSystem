@@ -1,6 +1,9 @@
 package com.ruoyi.metal.service;
 
+import com.ruoyi.common.utils.SecurityUtils;
+import java.math.BigDecimal;
 import java.util.*;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.metal.catalog.*;
@@ -10,6 +13,25 @@ import com.ruoyi.metal.security.FactoryScope;
 @Service
 public class CustomerService extends MasterService<CustomerRecord> {
     public CustomerService(CustomerMapper mapper, FactoryScope scope) { super(mapper, scope); }
+
+    @Override
+    public List<CustomerRecord> list(ListQuery query) {
+        List<CustomerRecord> rows = super.list(query);
+        if (!rows.isEmpty() && SecurityUtils.hasPermi("metal:material-debt:list")) {
+            var balances = ((CustomerMapper) mapper).debtBalances(query.getFactoryId(),
+                    rows.stream().map(CustomerRecord::getId).toList());
+            var byCustomer = balances.stream().collect(Collectors.groupingBy(CustomerRecord.DebtMaterial::customerId));
+            for (CustomerRecord row : rows) {
+                var materials = byCustomer.get(row.getId());
+                if (materials != null) {
+                    var weight = materials.stream().map(CustomerRecord.DebtMaterial::weight).reduce(BigDecimal.ZERO, BigDecimal::add);
+                    long pieces = materials.stream().mapToLong(CustomerRecord.DebtMaterial::pieces).sum();
+                    row.setDebtBalance(new CustomerRecord.DebtBalance(row.getId(), weight.toPlainString(), Long.toString(pieces), materials));
+                }
+            }
+        }
+        return rows;
+    }
 
     @Override protected boolean requiresFactorySelection(){return true;}
     @Override protected boolean scoped() { return true; }

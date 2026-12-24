@@ -10,13 +10,33 @@
    <el-table-column v-for="field in fields" :key="field.key" :prop="field.key" :label="field.label" :min-width="field.key==='address'?220:140" show-overflow-tooltip/>
    <el-table-column label="所属工厂" prop="factoryName" min-width="140"/>
    <el-table-column label="创建时间" prop="createTime" width="168" :formatter="dateTimeCell"/>
-   <el-table-column v-if="permission.hasAny(['metal:customer:edit','metal:customer:remove'])" label="操作" width="140" align="center">
+   <el-table-column v-if="permission.hasAny(['metal:customer:edit','metal:customer:remove','metal:material-debt:list','metal:inventory:list'])" label="操作" width="290" fixed="right" align="center">
     <template #default="{row}">
+     <el-button v-if="permission.has('metal:material-debt:list')" class="row-button list-action list-action--primary list-action--row" @click="openLedger(row,'debt')">查看欠条</el-button>
+     <el-button v-if="permission.has('metal:inventory:list')" class="row-button list-action list-action--primary list-action--row" @click="openLedger(row,'deposit')">查看记存</el-button>
      <el-button v-if="permission.has('metal:customer:edit')" class="edit-button row-button list-action list-action--edit list-action--row" @click="openEditor(row)">编辑</el-button>
      <el-button v-if="permission.has('metal:customer:remove')" class="delete-button row-button list-action list-action--delete list-action--row" :disabled="deleting" @click="remove([row])">删除</el-button>
     </template>
    </el-table-column>
   </el-table>
+  <el-dialog :model-value="!!ledgerCustomer" :title="ledgerCustomer?.name+' · '+(ledgerKind==='debt'?'欠条明细':'记存明细')" width="min(900px,94vw)" @close="ledgerId=''">
+   <p v-if="ledgerKind==='debt' && ledgerCustomer?.debtBalance" class="ledger-summary">未还合计 <strong>{{ ledgerCustomer.debtBalance.weight }} g</strong><span v-if="Number(ledgerCustomer.debtBalance.pieces)"> / {{ ledgerCustomer.debtBalance.pieces }} 件</span></p>
+   <el-alert v-if="ledgerError" type="error" :closable="false"><template #title>明细加载失败 <el-button link @click="loadLedger">重试</el-button></template></el-alert>
+   <el-table v-else v-loading="ledgerLoading" :data="ledgerRows" stripe max-height="52vh" :empty-text="ledgerKind==='debt'?'暂无未还欠条':'暂无记存物料'">
+    <el-table-column label="物料" min-width="145"><template #default="{row}"><b>{{ row.identity?.name || row.name || row.identity?.materialType }}</b><div class="material-code">{{ row.identity?.code }}</div></template></el-table-column>
+    <template v-if="ledgerKind==='debt'">
+     <el-table-column prop="documentNumber" label="来源单据" min-width="165"/>
+     <el-table-column prop="originalWeight" label="原欠（g）" align="right"/>
+     <el-table-column prop="settledWeight" label="已还（g）" align="right"/>
+    </template>
+    <el-table-column v-else prop="warehouseName" label="仓库" min-width="120"/>
+    <el-table-column :prop="ledgerKind==='debt'?'sourceBatchNo':'batchNo'" label="批次" min-width="120"/>
+    <el-table-column :prop="ledgerKind==='debt'?'remainingWeight':'weight'" :label="ledgerKind==='debt'?'未还（g）':'记存（g）'" align="right"/>
+    <el-table-column label="件数" align="right" width="75"><template #default="{row}">{{ row.measurementMode==='PIECE' ? (ledgerKind==='debt'?row.remainingQuantity:row.quantity) : '—' }}</template></el-table-column>
+   </el-table>
+   <el-pagination v-if="ledgerKind==='debt' && ledgerTotal>16" v-model:current-page="ledgerPage" :page-size="16" :total="ledgerTotal" layout="total, prev, pager, next" @current-change="loadLedger"/>
+   <template #footer><el-button @click="ledgerId=''">关闭</el-button></template>
+  </el-dialog>
   <p v-if="filters.factoryId&&(loadFailed||refreshFailed)" role="alert">客户列表更新失败，当前显示可能过期 <el-button link type="primary" @click="load">重试</el-button></p>
   <div class="customer-pagination"><el-pagination v-model:current-page="query.pageNum" v-model:page-size="query.pageSize" :page-sizes="[16,32,64]" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="changeSize" @current-change="load"/></div>
   <el-dialog :key="sessionEpoch" v-model="dialogOpen" class="customer-dialog" :title="form.id?'编辑客户':'添加客户'" width="min(760px,94vw)" :close-on-click-modal="false" :close-on-press-escape="!saving&&!uncertain" :show-close="!saving&&!uncertain">
@@ -38,6 +58,7 @@
 <script setup lang="ts" name="MetalCustomer">
 import {computed,reactive,ref,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
 import {useInventoryRefresh,type InventoryRefreshContext} from '@/composables/useInventoryRefresh'
+import request from '@/utils/request'
 import {getToken} from '@/utils/auth'
 import useUserStore from '@/store/modules/user'
 import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
@@ -56,6 +77,34 @@ const fields=[{key:'name',label:'客户名称',max:100},{key:'companyName',label
 const blank=():CustomerForm=>({name:'',companyName:'',address:'',contactName:'',contactPhone:'',department:null})
 const form=ref<CustomerForm>(blank()),formRef=ref<FormInstance>(),table=ref<TableInstance>()
 const rows=ref<Customer[]>([]),selected=ref<Customer[]>([]),total=ref(0)
+const ledgerId=ref(''),ledgerKind=ref<'debt'|'deposit'>('debt'),ledgerPage=ref(1),ledgerTotal=ref(0)
+const ledgerRows=ref<Record<string,any>[]>([]),ledgerLoading=ref(false),ledgerError=ref(false)
+const ledgerCustomer=computed(()=>permission.has(ledgerKind.value==='debt'?'metal:material-debt:list':'metal:inventory:list') ? rows.value.find(r=>r.id===ledgerId.value) : undefined)
+watch(ledgerCustomer,row=>{if(!row)ledgerId.value=''})
+let ledgerRequest=0
+function openLedger(row:Customer,kind:'debt'|'deposit'){
+ ledgerKind.value=kind;ledgerId.value=row.id;ledgerPage.value=1;ledgerTotal.value=0;void loadLedger()
+}
+async function loadLedger(){
+ const customer=ledgerCustomer.value
+ if(!customer)return
+ const ticket=++ledgerRequest,account=identity(),kind=ledgerKind.value
+ const current=()=>!disposed&&ticket===ledgerRequest&&identity()===account&&ledgerCustomer.value?.id===customer.id&&ledgerKind.value===kind
+ const params={factoryId:customer.factoryId,customerId:customer.id}
+ ledgerRows.value=[];ledgerLoading.value=true;ledgerError.value=false
+ try{
+  if(kind==='debt'){
+   const result:any=await request({url:'/metal/material-debts/list',params:{...params,direction:'CUSTOMER_OWES',pageNum:ledgerPage.value,pageSize:16},quiet:true,isContextCurrent:current})
+   if(current()){ledgerRows.value=result.rows;ledgerTotal.value=result.total}
+  }else{
+   const result:any=await request({url:'/metal/storage-inventory/options',params,quiet:true,isContextCurrent:current})
+   if(current())ledgerRows.value=result.data.map((stock:Record<string,any>)=>{
+    const owner=stock.ownerships.find((o:{ownerId:string})=>String(o.ownerId)===String(customer.id))
+    return {...stock,weight:owner.weight,quantity:owner.quantity}
+   })
+  }
+ }catch{if(current())ledgerError.value=true}finally{if(current())ledgerLoading.value=false}
+}
 const loading=ref(false),loadFailed=ref(false),dialogOpen=ref(false),saving=ref(false),deleting=ref(false),editLoading=ref(false),editError=ref(false)
 const factories=ref<{id:string;name:string}[]>([]),editing=ref<Customer>(),sessionEpoch=ref(0)
 const query=reactive({pageNum:1,pageSize:16}),filters=ref<Record<string,string>>({})
@@ -123,6 +172,9 @@ onBeforeUnmount(()=>{disposed=true;++listEpoch;++editEpoch;++operationEpoch})
 </script>
 
 <style scoped>
+.ledger-summary{display:flex;align-items:baseline;gap:8px;padding:12px 16px;background:var(--el-fill-color-light);border-radius:6px}
+.ledger-summary strong{font-size:18px}
+.material-code{color:var(--el-text-color-secondary);font-size:12px}
 .customer-page{padding:16px;min-width:0}
 .customer-page>.el-table{margin-top:12px;width:100%}
 .customer-page :deep(.row-button){height:25px;font-size:13px;padding:0 12px;margin:0 2px;border-radius:2px}

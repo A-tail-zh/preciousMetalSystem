@@ -24,8 +24,9 @@ async function fixture() {
  return {admin,suffix,factory,factoryName,menus,selected,create,track,sessions,cleanup}
 }
 async function select(page:Page,label:string,name:string){
- await page.getByRole('dialog').locator('.el-form-item').filter({hasText:label}).locator('.el-select__wrapper').click()
- await page.getByRole('option',{name,exact:true}).click()
+ const control=page.getByRole('dialog').locator('.el-form-item').filter({has:page.locator('label').filter({hasText:new RegExp('^'+label+'$')})}).getByRole('combobox')
+ await control.press('ArrowDown')
+ await page.locator(`[id="${await control.getAttribute('aria-controls')}"]`).getByRole('option',{name,exact:true}).click()
  await page.getByRole('dialog').getByRole('heading').click()
 }
 async function authenticated(page:Page,token:string,path:string){

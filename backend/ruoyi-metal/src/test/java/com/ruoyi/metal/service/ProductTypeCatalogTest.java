@@ -7,7 +7,7 @@ import com.ruoyi.common.exception.ServiceException;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class ProductTypeCatalogTest {
- ProductRecord row(){var p=new ProductRecord();p.setFactoryId(7L);p.setMetalTypeId(1L);p.setProductType("环");p.setCalculationVersion(2);p.setCategory("铂环");p.setDimensions(Map.of("outerDiameter","4","innerDiameter","2","thickness","1"));return p;}
+ ProductRecord row(){var p=new ProductRecord();p.setFactoryId(7L);p.setMetalTypeId(1L);p.setProductType("环形靶材/环");p.setCalculationVersion(2);p.setCategory("铂环形靶材/环");p.setDimensions(Map.of("wallThickness","1","innerDiameter","2","thickness","1"));return p;}
  QuoteRuleService rules(){var r=mock(QuoteRuleService.class);when(r.metalName(1L)).thenReturn("铂");when(r.volumeRuleForMetal(1L)).thenReturn(Map.of("piValue","3.14"));when(r.rule(1L)).thenReturn(Map.of("density","21.45"));return r;}
  ProductService service(JdbcTemplate j){return new ProductService(null,FactoryCatalogTestFixtures.scope(),j,rules(),mock(StorageConfigurationService.class));}
  @Test void invalidFixedTypeIsRejectedWithoutCatalogLookup(){
@@ -22,7 +22,7 @@ class ProductTypeCatalogTest {
   verify(j,never()).queryForList(contains("metal_product_type"),eq(String.class),anyLong(),anyString());
  }
  @Test void changingBetweenFixedTypesDoesNotNeedCatalogMembership(){
-  var j=mock(JdbcTemplate.class);var old=row();old.setProductType("杆");old.setCategory("铂杆");
+  var j=mock(JdbcTemplate.class);var old=row();old.setProductType("实心杆");old.setCategory("铂实心杆");
   assertDoesNotThrow(()->service(j).prepare(row(),old));
   verify(j,never()).queryForList(contains("metal_product_type"),eq(String.class),anyLong(),anyString());
  }

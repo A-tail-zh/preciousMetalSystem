@@ -1,8 +1,10 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import java.util.*;
 import com.alibaba.fastjson2.JSON;
 import com.ruoyi.common.exception.ServiceException;
@@ -39,7 +41,7 @@ public class WarehouseWorkflowService {
     private Map<String,Object> one(String sql,Object...args){var rows=jdbc.queryForList(sql,args);if(rows.size()!=1)throw fail("仓储记录不存在或已失效");return new LinkedHashMap<String,Object>(rows.get(0));}
     private Map<String,Object> inventory(String sql,Object...args){var row=one(sql,args);if(row.get("factory_id")!=null)scope.check(n(row.get("factory_id")));InventoryMeasurement.enrich(jdbc,List.of(row));return row;}
     private long insert(String sql,Object...args){var key=new GeneratedKeyHolder();jdbc.update(c->{var ps=c.prepareStatement(sql,java.sql.Statement.RETURN_GENERATED_KEYS);for(int i=0;i<args.length;i++)ps.setObject(i+1,args[i]);return ps;},key);return key.getKey().longValue();}
-    private static String hash(Object value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json(value).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
+    private static String hash(Object value){return DigestUtils.sha256Hex(json(value).getBytes(StandardCharsets.UTF_8));}
     private static String child(String request,int index){return UUID.nameUUIDFromBytes(("warehouse-confirmation:"+request+":"+index).getBytes(StandardCharsets.UTF_8)).toString();}
     private Map<String,Object> root(long flow,boolean lock){var r=one("SELECT * FROM metal_warehouse_flow WHERE flow_id=?",flow);scope.check(n(r.get("factory_id")));if(lock){scope.lockFactories(List.of(n(r.get("factory_id"))));r=one("SELECT * FROM metal_warehouse_flow WHERE flow_id=? FOR UPDATE",flow);}return r;}
     private void version(Map<String,Object> root,Integer version){if(version==null||n(root.get("version"))!=version)throw new ServiceException("单据版本已变化，请重新加载后确认",409);}
@@ -103,34 +105,26 @@ public class WarehouseWorkflowService {
     private static Order copy(Order o,String request,Long batch,Integer batchVersion,List<Line> lines){return new Order(request,o.factoryId(),o.warehouseId(),o.type(),o.orderDate(),o.operatorId(),o.operatorIds(),o.keeperId(),o.recipientId(),o.inspectorId(),o.reviewerId(),o.workOrderId(),batch,batchVersion,false,null,o.reason(),lines,o.itemId(),o.processId());}
     private static Line measured(Line l,BigDecimal weight){return new Line(l.inventoryId(),l.sourceLineId(),l.category(),l.referenceId(),l.batchNo(),weight,l.quantity(),null,null,l.purity(),l.organization(),l.purpose(),l.remark(),l.receivingOrganization(),l.releaseId(),l.skipPermitId(),l.skipPermitVersion(),l.referenceQuantity(),l.customerId(),l.customerVersion(),l.materialOwnership(),l.powderOrigin());}
 
-    public Map<String,Object> create(Create input){return create(input.requestId(),input.factoryId(),input.documents(),hash(List.of("FLOW",input)));}
-    public Map<String,Object> single(Order input){
+    public Map<String,Object> create(Create input, WarehouseImportService.Reader reader){return create(input.requestId(),input.factoryId(),input.documents(),hash(List.of("FLOW",input)),reader);}
+    public Map<String,Object> single(Order input, WarehouseImportService.Reader reader){
         permit("metal:warehouse-order:add");
-        var old=jdbc.queryForList("SELECT order_id,warehouse_flow_id FROM metal_warehouse_order WHERE request_id=?",input.requestId());
-        if(!old.isEmpty()&&old.get(0).get("warehouse_flow_id")==null){String document=warehouse.post(input);return Map.of("id",document,"legacy",true);}
         if(Set.of("SEMI_IN","FINISHED_IN","RAW_PROCESS_IN","RAW_RETURN","SEMI_RETURN","PROCESS_RAW_RETURN").contains(input.type())){
-            if(legacyBatch(input.batchId(),input.itemId(),input.processId()))return Map.of("id",warehouse.post(input),"legacy",true);
             throw fail("加工产出及全部余料须由加工人员通过交接清单提交，库管验收后统一入库");
         }
-        var result=create(input.requestId(),input.factoryId(),List.of(input),hash(List.of("SINGLE",input)));
+        var result=create(input.requestId(),input.factoryId(),List.of(input),hash(List.of("SINGLE",input)),reader);
         return submissionResult(result);
     }
-    public Map<String,Object> outbound(com.ruoyi.metal.catalog.OutboundSubmissionRequests.Request r){
+    public Map<String,Object> outbound(com.ruoyi.metal.catalog.OutboundSubmissionRequests.Request r, WarehouseImportService.Reader reader){
         if("PRODUCTION_OUT".equals(r.type()))OutboundSubmissionRules.validate(r,false);else if(!Set.of("SEMI_OUT","PRODUCT_OUT").contains(r.type())||r.workOrderId()!=null||r.itemId()!=null||r.processId()!=null||r.batchId()!=null||r.batchAction()!=null||r.plannedQuantity()!=null||r.groups()==null||r.groups().isEmpty())throw fail("请选择有效普通出库类型及仓库，普通出库不推进生产工单");
         var documents=new ArrayList<Order>();int index=0;
         for(var g:r.groups()){var p=g.peopleOverride()==null?new com.ruoyi.metal.catalog.OutboundSubmissionRequests.People(r.operatorIds(),r.recipientId(),r.keeperId(),r.reviewerId()):g.peopleOverride();documents.add(new Order(child(r.requestId(),index++),r.factoryId(),g.warehouseId(),r.type(),r.orderDate(),null,p.operatorIds(),p.keeperId(),p.recipientId(),null,p.reviewerId(),r.workOrderId(),r.batchId(),r.batchVersion(),false,null,null,g.lines(),r.itemId(),r.processId()));}
-        return submissionResult(create(r.requestId(),r.factoryId(),documents,hash(List.of("MULTI_OUT",r)),r));
+        return submissionResult(create(r.requestId(),r.factoryId(),documents,hash(List.of("MULTI_OUT",r)),r,reader));
     }
-    public Map<String,Object> inbound(com.ruoyi.metal.catalog.InboundSubmissionRequests.Request r){
+    public Map<String,Object> inbound(com.ruoyi.metal.catalog.InboundSubmissionRequests.Request r, WarehouseImportService.Reader reader){
         if(!"RAW_IN".equals(r.type()))throw fail("半成品及成品由加工交接验收形成入库单，不能重复手工建单");
         InboundSubmissionRules.validate(r);var documents=new ArrayList<Order>();int index=0;
         for(var g:r.groups()){var p=g.peopleOverride()==null?new com.ruoyi.metal.catalog.InboundSubmissionRequests.People(r.operatorIds(),r.keeperId(),r.inspectorId(),r.reviewerId()):g.peopleOverride();documents.add(new Order(child(r.requestId(),index++),r.factoryId(),g.warehouseId(),r.type(),r.orderDate(),null,p.operatorIds(),p.keeperId(),null,p.inspectorId(),p.reviewerId(),null,null,null,false,null,null,g.lines(),null,null));}
-        return submissionResult(create(r.requestId(),r.factoryId(),documents,hash(List.of("MULTI_IN",r))));
-    }
-    @Transactional(readOnly=true,isolation=Isolation.READ_COMMITTED)
-    public boolean legacyBatch(Long batch,Long item,Long process){
-        var rows=batch!=null?jdbc.queryForList("SELECT completion_policy FROM metal_process_batch WHERE batch_id=?",batch):item==null||process==null?List.<Map<String,Object>>of():jdbc.queryForList("SELECT completion_policy FROM metal_process_batch WHERE item_id=? AND process_id=? AND status='OPEN'",item,process);
-        return rows.size()==1&&!WarehouseFlowRules.POLICY.equals(rows.get(0).get("completion_policy"));
+        return submissionResult(create(r.requestId(),r.factoryId(),documents,hash(List.of("MULTI_IN",r)),reader));
     }
     @Transactional(readOnly=true)
     public List<Map<String,Object>> handoverBatches(long factory){readPermit();scope.check(factory);return warehouse.cleaned(jdbc.queryForList("SELECT b.*,w.order_no,w.customer,w.customer_id,COALESCE(i.material_snapshot,i.product_snapshot) product_snapshot,w.task_type,i.material_id,i.planned_input_weight,s.process_name FROM metal_process_batch b JOIN metal_work_order w ON w.work_order_id=b.work_order_id JOIN metal_work_order_item i ON i.item_id=b.item_id JOIN metal_work_order_step s ON s.item_id=b.item_id AND s.process_id=b.process_id WHERE b.factory_id=? AND b.status='OPEN' AND EXISTS(SELECT 1 FROM metal_warehouse_order o WHERE o.batch_id=b.batch_id AND o.status='POSTED' AND o.type='PRODUCTION_OUT' AND o.recipient_id=? AND o.confirmed_by=?) ORDER BY b.batch_id",factory,SecurityUtils.getUserId(),SecurityUtils.getUserId()));}
@@ -140,8 +134,8 @@ public class WarehouseWorkflowService {
         var orders=jdbc.queryForList("SELECT CAST(order_id AS CHAR) id,order_no orderNo,CAST(warehouse_id AS CHAR) warehouseId,warehouse_name warehouseName,status FROM metal_warehouse_order WHERE warehouse_flow_id=? AND status<>'CANCELLED' ORDER BY order_id",result.get("id"));out.put("orders",orders);if(!orders.isEmpty())out.put("id",orders.get(0).get("id"));
         if(result.get("batchId")!=null){var b=one("SELECT batch_no,version,status FROM metal_process_batch WHERE batch_id=?",result.get("batchId"));out.put("batchNo",b.get("batch_no"));out.put("batchVersion",b.get("version"));out.put("batchStatus",b.get("status"));}return out;
     }
-    Map<String,Object> create(String request,long factory,List<Order> requested,String fingerprint){return create(request,factory,requested,fingerprint,null);}
-    private Map<String,Object> create(String request,long factory,List<Order> requested,String fingerprint,com.ruoyi.metal.catalog.OutboundSubmissionRequests.Request batchPlan){
+    Map<String,Object> create(String request,long factory,List<Order> requested,String fingerprint, WarehouseImportService.Reader reader){return create(request,factory,requested,fingerprint,null,reader);}
+    private Map<String,Object> create(String request,long factory,List<Order> requested,String fingerprint,com.ruoyi.metal.catalog.OutboundSubmissionRequests.Request batchPlan, WarehouseImportService.Reader reader){
         permit("metal:warehouse-order:add");WarehouseFlowRules.requestId(request);scope.lockFactories(List.of(factory));
         var previous=jdbc.queryForList("SELECT * FROM metal_warehouse_flow WHERE request_id=?",request);
         if(!previous.isEmpty()){var old=previous.get(0);if(n(old.get("request_actor"))!=SecurityUtils.getUserId()||!fingerprint.equals(old.get("request_hash")))throw new ServiceException("提交请求已使用，内容或操作人不一致",409);return createResult(n(old.get("flow_id")),true);}
@@ -161,7 +155,7 @@ public class WarehouseWorkflowService {
             for(var o:documents)if(!Objects.equals(o.workOrderId(),first.workOrderId())||!Objects.equals(o.itemId(),first.itemId())||!Objects.equals(o.processId(),first.processId())||!Objects.equals(o.batchId(),batch))throw fail("各仓生产上下文须一致");
             var planning=new ContinuousBatchPlanning(jdbc,scope);
             if(batchPlan!=null&&"NEW".equals(batchPlan.batchAction())){
-                drafts.requireValid(drafts.inspect(batchPlan));
+                drafts.requireValid(drafts.inspect(batchPlan,reader));
                 Integer autoQuantity=batchPlan.plannedQuantity();
                 if(autoQuantity==null){var selectedStocks=new ArrayList<Map<String,Object>>();for(var doc:documents)for(var line:doc.lines())selectedStocks.add(one("SELECT * FROM metal_inventory WHERE inventory_id=?",line.inventoryId()));InventoryMeasurement.enrich(jdbc,selectedStocks);int i=0;long count=0;for(var doc:documents)for(var line:doc.lines()){var stock=selectedStocks.get(i++);if(!InventoryMeasurement.weight(stock))count+=line.quantity()==null?0:line.quantity();}if(count>0&&!"WEIGHT".equals(one("SELECT measurement_mode FROM metal_work_order_step WHERE item_id=? AND process_id=?",first.itemId(),first.processId()).get("measurement_mode")))autoQuantity=Math.toIntExact(count);}
                 int quantity=planning.newQuantity(factory,first.workOrderId(),first.itemId(),first.processId(),autoQuantity);
@@ -174,7 +168,7 @@ public class WarehouseWorkflowService {
             int v=jdbc.queryForObject("SELECT version FROM metal_process_batch WHERE batch_id=?",Integer.class,batch);var updated=new ArrayList<Order>();for(var o:documents)updated.add(copy(o,o.requestId(),batch,v,o.lines()));documents=updated;
         }
         for(var o:documents)if(!"PRODUCTION_OUT".equals(type)&&o.batchId()!=null)throw fail("普通出入库不能绑定加工批次");
-        validateDocuments(documents);
+        validateDocuments(documents,reader);
         long flow=insert("INSERT INTO metal_warehouse_flow(request_id,request_hash,request_actor,factory_id,kind,stage,work_order_id,batch_id,created_batch,plan_json) VALUES(?,?,?,?,?,?,?,?,?,?)",request,fingerprint,SecurityUtils.getUserId(),factory,kind,"OUTBOUND".equals(kind)?"RECIPIENT":"KEEPER",first.workOrderId(),batch,created,json(requested));
         int index=0;for(var o:documents)addGroup(flow,copy(o,documents.size()==1?request:child(request,index++),o.batchId(),o.batchVersion(),o.lines()),null);
         reserve(flow);remember(flow,request,"CREATE",fingerprint);event(flow,"CREATE",requested);return createResult(flow,false);
@@ -196,19 +190,19 @@ public class WarehouseWorkflowService {
         WarehouseService.validateDownstreamOutput(jdbc,batch,pieces+returning);
     }
 
-    private void validateDocuments(List<Order> documents){
+    private void validateDocuments(List<Order> documents, WarehouseImportService.Reader reader){
         if(!documents.isEmpty()&&"PRODUCTION_OUT".equals(documents.get(0).type())&&documents.get(0).batchId()!=null){
             var target=one("SELECT * FROM metal_process_batch WHERE batch_id=?",documents.get(0).batchId());
             var selected=new ArrayList<Map<String,Object>>();for(var order:documents)for(var line:order.lines())if(line.inventoryId()!=null)selected.add(inventory("SELECT * FROM metal_inventory WHERE inventory_id=?",line.inventoryId()));
             ProcessingInputService.requireBatchModes(jdbc,target,selected,null);
         }
         for(var o:documents){warehouse.workflowHeader(o);warehouse.lockPostingSources(o);
-            imports.inspect(new WarehouseImportService.Input(o.factoryId(),o.warehouseId(),o.type(),o.workOrderId(),o.itemId(),o.processId(),o.lines(),Map.of(),o.batchId()));
+            imports.inspectGroup(new WarehouseImportService.Input(o.factoryId(),o.warehouseId(),o.type(),o.workOrderId(),o.itemId(),o.processId(),o.lines(),Map.of(),o.batchId()),false,null,reader).requireRows();
             if("PRODUCTION_OUT".equals(o.type())){var work=one("SELECT * FROM metal_work_order WHERE work_order_id=? AND del_flag='0'",o.workOrderId());for(var l:o.lines()){var stock=inventory("SELECT * FROM metal_inventory WHERE inventory_id=? AND del_flag='0' FOR UPDATE",l.inventoryId());if("RAW".equals(stock.get("category")))MaterialOwnership.production(stock,work);}}
         }
         if("PRODUCTION_OUT".equals(documents.get(0).type())){
             var first=documents.get(0);var groups=documents.stream().map(o->new com.ruoyi.metal.catalog.OutboundSubmissionRequests.Group(o.warehouseId(),new com.ruoyi.metal.catalog.OutboundSubmissionRequests.People(o.operatorIds(),o.recipientId(),o.keeperId(),o.reviewerId()),o.lines())).toList();
-            var request=new com.ruoyi.metal.catalog.OutboundSubmissionRequests.Request(first.requestId(),first.factoryId(),first.type(),first.orderDate(),first.operatorIds(),first.recipientId(),first.keeperId(),first.reviewerId(),first.workOrderId(),first.itemId(),first.processId(),first.batchId(),first.batchVersion(),groups);drafts.requireValid(drafts.inspectConfirmation(request));
+            var request=new com.ruoyi.metal.catalog.OutboundSubmissionRequests.Request(first.requestId(),first.factoryId(),first.type(),first.orderDate(),first.operatorIds(),first.recipientId(),first.keeperId(),first.reviewerId(),first.workOrderId(),first.itemId(),first.processId(),first.batchId(),first.batchVersion(),groups);drafts.requireValid(drafts.inspectConfirmation(request,reader));
         }
     }
 
@@ -271,7 +265,7 @@ public class WarehouseWorkflowService {
         for(var group:groups(flow)){var o=order(group);if(o.itemId()!=null)new SemiFlowService(jdbc,scope).checkCapacity(o.itemId());}
     }
 
-    public Map<String,Object> confirm(long flow,long group,Confirm input){
+    public Map<String,Object> confirm(long flow,long group,Confirm input, WarehouseImportService.Reader reader){
         var root=root(flow,true);boolean recipient="OUTBOUND".equals(root.get("kind"));permit("metal:warehouse-order:"+(recipient?"receive":"accept"));String fingerprint=hash(List.of(flow,group,input));if(replay(input.requestId(),"CONFIRM",fingerprint,flow)!=null)return detail(flow);
         pending(root);version(root,input.version());if("RETURNED".equals(root.get("status"))||"PROCESSORS".equals(root.get("stage")))throw fail("请先完成修订及加工人员交接");
         var g=one("SELECT * FROM metal_warehouse_flow_group WHERE group_id=? AND flow_id=? AND status<>'SUPERSEDED' FOR UPDATE",group,flow);
@@ -286,7 +280,7 @@ public class WarehouseWorkflowService {
             jdbc.update("UPDATE metal_warehouse_flow_line SET actual_weight=?,difference_reason=? WHERE flow_line_id=?",actual,m.differenceReason(),row.get("flow_line_id"));
         }
         jdbc.update("UPDATE metal_stock_reservation SET status='VALIDATING' WHERE flow_id=? AND status='ACTIVE'",flow);
-        var actualOrders=actualOrders(flow);if(!"HANDOVER".equals(root.get("kind"))&&root.get("closeout_id")==null)validateDocuments(actualOrders);
+        var actualOrders=actualOrders(flow);if(!"HANDOVER".equals(root.get("kind"))&&root.get("closeout_id")==null)validateDocuments(actualOrders,reader);
         jdbc.update("UPDATE metal_stock_reservation SET status='RELEASED' WHERE flow_id=? AND status='VALIDATING'",flow);reserveActual(flow);
         jdbc.update("UPDATE metal_warehouse_flow_group SET status='CONFIRMED',confirmed_by=?,confirmed_at=NOW() WHERE group_id=?",SecurityUtils.getUserId(),group);
         jdbc.update("UPDATE metal_warehouse_order SET confirmed_by=?,confirmed_at=NOW(),version=version+1 WHERE order_id=?",SecurityUtils.getUserId(),g.get("order_id"));
@@ -355,7 +349,7 @@ public class WarehouseWorkflowService {
         event(flow,"CANCEL",input);remember(flow,input.requestId(),"CANCEL",fingerprint);return detail(flow);
     }
 
-    public Map<String,Object> revise(long flow,Change input){
+    public Map<String,Object> revise(long flow,Change input, WarehouseImportService.Reader reader){
         permit("metal:warehouse-order:add");var r=root(flow,true);String fingerprint=hash(List.of(flow,input));if(replay(input.requestId(),"REVISE",fingerprint,flow)!=null)return detail(flow);pending(r);version(r,input.version());
         if("HANDOVER".equals(r.get("kind")))throw fail("加工交接请由各加工人员修订本人的清单");
         if(r.get("closeout_id")!=null)throw fail("客户收尾请取消本次确认后，从收尾入口重新核对剩余量");
@@ -366,7 +360,7 @@ public class WarehouseWorkflowService {
             if(!expected.equals(original.type())||n(r.get("factory_id"))!=original.factoryId()||!Objects.equals(id(r.get("work_order_id")),original.workOrderId())||!Objects.equals(id(r.get("batch_id")),original.batchId()))throw fail("修订不能更换业务类型、工厂、工单或批次");
             Integer batchVersion=original.batchId()==null?null:jdbc.queryForObject("SELECT version FROM metal_process_batch WHERE batch_id=?",Integer.class,original.batchId());documents.add(copy(WarehousePrecision.order(original),child(input.requestId(),i++),original.batchId(),batchVersion,WarehousePrecision.lines(original.lines())));
         }
-        jdbc.update("UPDATE metal_stock_reservation SET status='RELEASED' WHERE flow_id=? AND status='ACTIVE'",flow);validateDocuments(documents);
+        jdbc.update("UPDATE metal_stock_reservation SET status='RELEASED' WHERE flow_id=? AND status='ACTIVE'",flow);validateDocuments(documents,reader);
         jdbc.update("UPDATE metal_warehouse_order SET status='CANCELLED',version=version+1 WHERE warehouse_flow_id=? AND status IN ('WAITING_OUT','WAITING_IN','RETURNED')",flow);
         jdbc.update("UPDATE metal_warehouse_flow_group SET status='SUPERSEDED' WHERE flow_id=? AND status<>'SUPERSEDED'",flow);
         jdbc.update("UPDATE metal_warehouse_flow SET revision=revision+1,version=version+1,status='WAITING',reason=?,plan_json=? WHERE flow_id=?",input.reason(),json(input.documents()),flow);

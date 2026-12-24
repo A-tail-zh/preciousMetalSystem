@@ -11,14 +11,15 @@ import static org.mockito.Mockito.*;
 
 class TypeManagementTest {
     @Test void formulaNamesMatchFieldsAndExecutableCalculations(){
-        assertEquals(8,ProductTypes.ALL.size());
+        assertEquals(11,ProductTypes.ALL.size());
         assertEquals(new HashSet<>(ProductTypes.ALL),ProductGeometry.FIELDS.keySet());
         for(String type:ProductTypes.ALL){
             assertEquals(type,TypeManagementService.validName(TypeManagementService.Kind.PRODUCT,type));
             var dimensions=new HashMap<String,String>();
             for(String field:ProductGeometry.FIELDS.get(type))dimensions.put(field,field.startsWith("inner")||field.equals("lowerInnerDiameter")?"2":"4");
-            if(type.equals("梯形"))dimensions.put("upperInnerDiameter","2");
-            assertTrue(ProductGeometry.volume(type,ProductGeometry.normalize(type,dimensions),new BigDecimal("3.14"),BigDecimal.ONE).signum()>0,type);
+            if(type.equals("弧底坩埚"))dimensions.put("height","9");
+            var volume=ProductGeometry.volume(type,ProductGeometry.normalize(type,dimensions),new BigDecimal("3.14"),BigDecimal.ONE);
+            assertTrue(volume.signum()>0,type);
         }
     }
     @Test void rejectsAliasesFreeNamesAndUnmappedTables(){

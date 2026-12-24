@@ -1,8 +1,10 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.math.*;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import java.sql.*;
 import java.util.*;
 
@@ -69,11 +71,7 @@ public class SemiFlowService {
     }
 
     private static String hash(Object o) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.toJSONString(o).getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        return DigestUtils.sha256Hex(JSON.toJSONString(o).getBytes(StandardCharsets.UTF_8));
     }
 
     private static void reason(String r) {

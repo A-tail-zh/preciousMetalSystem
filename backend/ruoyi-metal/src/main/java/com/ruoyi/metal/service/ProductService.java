@@ -38,71 +38,41 @@ public class ProductService extends FactoryCatalogService<ProductRecord> {
     @Override
     protected void prepare(ProductRecord row, ProductRecord old) {
         super.prepare(row,old);
-        int priorVersion=old==null?2:version(old);
-        int currentVersion=old==null?2:row.getCalculationVersion()==null?priorVersion:row.getCalculationVersion();
-        if(currentVersion<1||currentVersion>2||priorVersion==2&&currentVersion!=2)throw new ServiceException("不能退回旧版产品计算规则");
-        row.setCalculationVersion(currentVersion);
-        if(currentVersion==1){
-            if(row.getMetalTypeId()==null)row.setMetalTypeId(old.getMetalTypeId()==null?1L:old.getMetalTypeId());
-            if(row.getProductType()==null)row.setProductType(ProductTypes.legacy(row.getCategory()));
-            if(!ProductTypes.LEGACY.contains(row.getProductType()==null?"":row.getProductType()))throw new ServiceException("旧版产品类型无效");
-        }else{
-            if(row.getMetalTypeId()==null)throw new ServiceException("请选择金属类型");
-            ProductTypes.require(row.getProductType());
+        if (row.getLineId() != null) {
+            if (old != null) throw new ServiceException("请在产线管理中维护已有产品关联");
+            int changed = jdbc.update("UPDATE metal_production_line SET version=version+1 WHERE production_line_id=? AND factory_id=?", row.getLineId(), row.getFactoryId());
+            if (changed != 1) throw new ServiceException("产线不存在或不属于当前工厂");
         }
+        if(old==null){if(row.getCalculationVersion()!=null&&row.getCalculationVersion()!=2)throw new ServiceException("产品计算版本无效");}
+        else if(version(old)!=2||row.getCalculationVersion()!=null&&row.getCalculationVersion()!=2)throw new ServiceException("产品计算版本无效");
+        row.setCalculationVersion(2);
+        if(row.getMetalTypeId()==null)throw new ServiceException("请选择金属类型");
+        ProductTypes.require(row.getProductType());
         String metalName=quoteRules.metalName(row.getMetalTypeId());
         scope.requireCatalog("metal",row.getMetalTypeId(),row.getFactoryId());
         String category=metalName+row.getProductType();
         if(row.getCategory()!=null&&!row.getCategory().equals(category))throw new ServiceException("金属、产品类型和原类别不一致");
         row.setMetalTypeName(metalName);row.setCategory(category);
-        boolean sameIdentity=old!=null&&priorVersion==currentVersion&&Objects.equals(old.getCategory(),category);
+        boolean sameIdentity=old!=null&&Objects.equals(old.getCategory(),category);
         if(old!=null&&!sameIdentity){WorkOrderReferences.product(jdbc,old.getId());WarehouseReferences.product(jdbc,old.getId());}
-        if(currentVersion==1){
-            if(!sameIdentity||!Objects.equals(old.getDimensions(),row.getDimensions()))throw new ServiceException("旧版产品只允许维护非几何信息；修改尺寸请明确转为新版产品类型");
-            var fields=DIMENSIONS.get(ProductTypes.geometry(row.getProductType()));
-            if(row.getDimensions()==null||!row.getDimensions().keySet().equals(new HashSet<>(fields)))throw new ServiceException("旧版尺寸不完整，请核对历史资料");
-            for(String key:fields){
-                try{
-                    BigDecimal value=new BigDecimal(row.getDimensions().get(key));
-                    if(value.signum()<=0||value.scale()>6||value.precision()-value.scale()>14)throw new IllegalArgumentException();
-                }catch(RuntimeException e){throw new ServiceException("旧版尺寸无效，请核对历史资料："+VolumeCalculator.dimensionLabel(key));}
-            }
-            if(fields.contains("outerDiameter")&&new BigDecimal(row.getDimensions().get("outerDiameter")).compareTo(new BigDecimal(row.getDimensions().get("innerDiameter")))<=0)throw new ServiceException("外径必须大于内径");
-            row.setVolume(old.getVolume());row.setWeight(old.getWeight());
-        }else{
-            row.setDimensions(ProductGeometry.normalize(row.getProductType(),row.getDimensions()));
-            boolean sameDimensions=sameIdentity&&Objects.equals(old.getDimensions(),row.getDimensions());
-            var rule=quoteRules.volumeRuleForMetal(row.getMetalTypeId());
-            row.setVolume(sameDimensions&&old.getVolume()!=null?old.getVolume():ProductGeometry.volume(row.getProductType(),row.getDimensions(),ProductGeometry.parameter(rule,"piValue"),ProductGeometry.parameter(rule,"curvedBottomFactor")));
-            row.setWeight(ProductGeometry.weight(row.getVolume(),quoteRules.rule(row.getMetalTypeId()).get("density")));
-        }
+        row.setDimensions(ProductGeometry.normalize(row.getProductType(),row.getDimensions()));
+        boolean sameDimensions=sameIdentity&&Objects.equals(old.getDimensions(),row.getDimensions());
+        var rule=quoteRules.volumeRuleForMetal(row.getMetalTypeId());
+        BigDecimal volume=sameDimensions&&old.getVolume()!=null&&!List.of("实心杆","销子").contains(row.getProductType())?old.getVolume():ProductGeometry.volume(row.getProductType(),row.getDimensions(),ProductGeometry.parameter(rule,"piValue"),ProductGeometry.parameter(rule,"curvedBottomFactor"));
+        row.setVolume(BusinessDecimal.round(volume));
+        BigDecimal weight=row.getWeight()==null?ProductGeometry.weight(volume,quoteRules.rule(row.getMetalTypeId()).get("density")):BusinessDecimal.positive(row.getWeight(),"理论成品净重");
+        if(weight==null)throw new ServiceException("无法自动计算净重，请填写理论成品净重");
+        row.setWeight(weight);
         row.setSpecification(specification(row));
         row.setPurity(BusinessDecimal.changed(row.getPurity(),old==null?null:old.getPurity()));
-        Map<Long,BigDecimal> previousLosses=new HashMap<>();
-        Map<Long,String> previousUnits=new HashMap<>();
-        if(old!=null){
-            if(old.getProcesses()!=null)old.getProcesses().forEach(step->{previousLosses.put(step.getProcessId(),step.getLoss());previousUnits.put(step.getProcessId(),step.getLossUnit());});
-            // mapper.lock loads the product row only; old route decimals must be read before comparing edits.
-            if(previousLosses.isEmpty()&&old.getId()!=null)jdbc.query("SELECT process_id,theoretical_loss,loss_unit FROM metal_product_process WHERE product_id=?",(org.springframework.jdbc.core.RowCallbackHandler)rs->{previousLosses.put(rs.getLong("process_id"),rs.getBigDecimal("theoretical_loss"));previousUnits.put(rs.getLong("process_id"),Objects.toString(rs.getString("loss_unit"),"G_PER_PIECE"));},old.getId());
-        }
         if(row.getProcesses()!=null)for(var step:row.getProcesses()){
-            if(!Set.of("PERCENT","G_PER_PIECE").contains(Objects.toString(step.getLossUnit(),"")))throw new ServiceException("理论损耗单位无效");
-            if("PERCENT".equals(step.getLossUnit())){
-                if(step.getLoss()==null||step.getLoss().signum()<0||step.getLoss().compareTo(BigDecimal.valueOf(100))>0)throw new ServiceException("理论损耗率须为0至100%");
-                step.setLoss(BusinessDecimal.round(step.getLoss()));
-            }else{
-                if(!"G_PER_PIECE".equals(previousUnits.get(step.getProcessId()))||!previousLosses.containsKey(step.getProcessId())||step.getLoss().compareTo(previousLosses.get(step.getProcessId()))!=0)throw new ServiceException("旧理论损耗仅保留历史值，请明确配置百分比");
-                step.setLoss(previousLosses.get(step.getProcessId()));
-            }
+            if(!"PERCENT".equals(step.getLossUnit()))throw new ServiceException("合同约定加工损耗单位无效");
+            if(step.getLoss()==null||step.getLoss().signum()<0||step.getLoss().compareTo(BigDecimal.valueOf(100))>0)throw new ServiceException("合同约定加工损耗须为0至100%");
+            if(step.getLoss().stripTrailingZeros().scale()>6)throw new ServiceException("合同约定加工损耗百分比最多6位小数");
         }
         if (row.getProcesses() == null || row.getProcesses().size() > 100)
             throw new ServiceException("工序配置无效，最多100道工序");
         syncProcessModes(row);
-        for(int i=0;i<row.getProcesses().size();i++){
-            String mode=SemiMeasurementRules.mode(row.getProcesses().get(i).getMeasurementMode());
-            if(i==row.getProcesses().size()-1&&mode.equals("WEIGHT"))throw new ServiceException("最后一道工序产出成品，须按件管理");
-            if(mode.equals("WEIGHT")&&"G_PER_PIECE".equals(row.getProcesses().get(i).getLossUnit()))throw new ServiceException("按重量管理须先重新配置损耗百分比");
-        }
         List<Long> ids = row.getProcesses().stream().map(ProductStep::getProcessId).toList();
         if (new HashSet<>(ids).size() != ids.size()) throw new ServiceException("同一工序不能重复选择");
         for (Long id : ids.stream().sorted().toList()) {
@@ -113,7 +83,7 @@ public class ProductService extends FactoryCatalogService<ProductRecord> {
         if (!ids.isEmpty()) {
             String marks=String.join(",",Collections.nCopies(ids.size(),"?"));
             var types=new HashMap<Long,String>();
-            for(var process:jdbc.queryForList("SELECT p.process_id,t.type_name FROM metal_process p JOIN metal_process_type t ON t.type_id=p.process_type WHERE p.process_id IN ("+marks+")",ids.toArray()))
+            for(var process:jdbc.queryForList("SELECT p.process_id,COALESCE(t.type_name,p.process_name) type_name FROM metal_process p LEFT JOIN metal_process_type t ON t.type_id=p.process_type AND t.factory_id=p.factory_id WHERE (p.process_type IS NULL OR t.type_id IS NOT NULL) AND p.process_id IN ("+marks+")",ids.toArray()))
                 types.put(((Number)process.get("process_id")).longValue(),Objects.toString(process.get("type_name"),""));
             if(types.size()!=ids.size())throw new ServiceException("工序类型不存在，请重新选择有效工序");
             ProcessingPolicy.route("PRODUCTION",ids.stream().map(types::get).toList(),row.getProcesses().stream().map(ProductStep::getMeasurementMode).toList());
@@ -136,7 +106,7 @@ public class ProductService extends FactoryCatalogService<ProductRecord> {
     /**
      * 规格由当前类别的全部尺寸生成，单位与尺寸录入一致（cm）。
      */
-    public static int version(ProductRecord row){return row.getCalculationVersion()==null?1:row.getCalculationVersion();}
+    public static int version(ProductRecord row){if(row.getCalculationVersion()==null||row.getCalculationVersion()!=2)throw new ServiceException("产品计算版本缺失或无效");return 2;}
 
     @org.springframework.transaction.annotation.Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String,Object> preview(ProductCalculationRequest input,Long factory){
@@ -150,20 +120,13 @@ public class ProductService extends FactoryCatalogService<ProductRecord> {
         var volume=ProductGeometry.volume(input.productType(),dimensions,ProductGeometry.parameter(rule,"piValue"),ProductGeometry.parameter(rule,"curvedBottomFactor"));
         var weight=ProductGeometry.weight(volume,quoteRules.rule(input.metalTypeId()).get("density"));
         Map<String,Object> result=new LinkedHashMap<>();
-        result.put("volume",volume==null?null:volume.toPlainString());result.put("weight",weight==null?null:weight.toPlainString());
+        result.put("volume",volume==null?null:BusinessDecimal.round(volume).toPlainString());result.put("weight",weight==null?null:weight.toPlainString());
         result.put("dimensions",dimensions);result.put("volumeRule",rule);result.put("calculationVersion",2);
         return result;
     }
 
     static String specification(ProductRecord row) {
-        if(version(row)==2)return ProductGeometry.specification(row.getProductType(),row.getDimensions());
-        Map<String, String> labels = Map.of("innerDiameter", "内径", "innerHeight", "内高",
-                "wallThickness", "壁厚", "bottomThickness", "底厚", "rHeight", "R高度",
-                "outerDiameter", "外径", "height", "高度", "diameter", "直径", "length", "长度");
-        return DIMENSIONS.getOrDefault(row.getProductType()==null?row.getCategory():ProductTypes.geometry(row.getProductType()), List.of()).stream()
-                .filter(key -> row.getDimensions() != null && row.getDimensions().get(key) != null)
-                .map(key -> labels.get(key) + new BigDecimal(row.getDimensions().get(key)).stripTrailingZeros().toPlainString() + "cm")
-                .collect(java.util.stream.Collectors.joining("；"));
+        return ProductGeometry.specification(row.getProductType(),row.getDimensions());
     }
 
     /**
@@ -171,6 +134,8 @@ public class ProductService extends FactoryCatalogService<ProductRecord> {
      */
     @Override
     protected void relations(ProductRecord row) {
+        if (row.getLineId() != null)
+            jdbc.update("INSERT INTO metal_line_product(production_line_id,product_id) VALUES(?,?)", row.getLineId(), row.getId());
         jdbc.update("DELETE FROM metal_product_process WHERE product_id=?", row.getId());
         int order = 0;
         for (ProductStep step : row.getProcesses())
@@ -184,7 +149,7 @@ public class ProductService extends FactoryCatalogService<ProductRecord> {
     @Override
     protected void hydrate(List<ProductRecord> rows) {
         if (rows.isEmpty()) return;
-        rows.forEach(r -> r.setSpecification(specification(r)));
+        // 读取保存时的规格，避免用新尺寸模板重解释既有产品。
         Map<Long, ProductRecord> indexed = new HashMap<>();
         rows.forEach(r -> {
             r.setProcesses(new ArrayList<>());
@@ -202,6 +167,7 @@ public class ProductService extends FactoryCatalogService<ProductRecord> {
         }, rows.stream().map(ProductRecord::getId).toArray());
         if (rows.size() == 1) {
             ProductRecord row = rows.get(0);
+            row.setLineNames(jdbc.queryForList("SELECT l.production_line_name FROM metal_line_product lp JOIN metal_production_line l ON l.production_line_id=lp.production_line_id WHERE lp.product_id=? AND l.factory_id=? ORDER BY l.production_line_id", String.class, row.getId(), row.getFactoryId()));
             if (storage!=null && row.getFactoryId() != null) row.setStorageConfiguration(storage.catalogDetail("product", row.getId(), row.getFactoryId()));
         }
     }

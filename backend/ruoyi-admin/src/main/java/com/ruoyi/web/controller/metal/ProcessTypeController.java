@@ -13,6 +13,8 @@ import com.ruoyi.common.core.controller.BaseController;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.metal.service.ProcessTypeService;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 @RestController
 @RequestMapping("/metal/process/types")
 public class ProcessTypeController extends BaseController {
@@ -28,4 +30,8 @@ public class ProcessTypeController extends BaseController {
  public AjaxResult edit(@PathVariable Long id,@Valid @RequestBody EditType form){return success(service.edit(id,form.name(),form.version(),form.factoryId()));}
  @DeleteMapping("/{id}") @PreAuthorize("@ss.hasPermi('metal:process-type:remove')") @Log(title="工序类型",businessType=BusinessType.DELETE)
  public AjaxResult remove(@PathVariable Long id,@RequestParam Long factoryId,@RequestParam Integer version){service.remove(id,version,factoryId);return success();}
+ @ExceptionHandler(DuplicateKeyException.class)
+ public AjaxResult duplicateType(){return AjaxResult.error(409,"工序类型已存在，请勿重复添加");}
+ @ExceptionHandler(DataIntegrityViolationException.class)
+ public AjaxResult referencedType(){return AjaxResult.error(409,"工序类型已被引用，不能删除");}
 }

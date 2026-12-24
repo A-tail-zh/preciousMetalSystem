@@ -5,18 +5,13 @@ import org.junit.jupiter.api.Test;
 import com.ruoyi.common.exception.ServiceException;
 import static org.junit.jupiter.api.Assertions.*;
 class ProductionExecutionServiceTest {
- @Test void directReportUsesActualReturnedSourceWeightButIntermediateStockKeepsComposition() throws Exception {
+ @Test void netSourcesDeductsReturnsFromTheRecordedSource() {
   var jdbc=org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
-  org.mockito.Mockito.when(jdbc.queryForObject("SELECT order_id FROM metal_production_execution WHERE id=?",Long.class,1L)).thenReturn(7L);
-  org.mockito.Mockito.when(jdbc.queryForObject("SELECT processing_type FROM metal_production_order WHERE id=?",String.class,7L)).thenReturn("DIRECT_CUSTOM");
-  var event=new HashMap<String,Object>(Map.of("customer_weight","40.00","factory_weight","60.00","document_id",2L,"line_id",3L,"origin_order_id",6L));
-  org.mockito.Mockito.when(jdbc.queryForList(org.mockito.ArgumentMatchers.startsWith("SELECT ev.*,st.origin_order_id"),org.mockito.ArgumentMatchers.eq(1L))).thenReturn(List.of(event));
-  org.mockito.Mockito.when(jdbc.queryForMap(org.mockito.ArgumentMatchers.startsWith("SELECT COALESCE(SUM(returned_weight)"),org.mockito.ArgumentMatchers.eq(2L),org.mockito.ArgumentMatchers.eq(3L))).thenReturn(Map.of("returned_weight","30.00","factory_returned_weight","10.00"));
-  var service=new ProductionExecutionService(jdbc,org.mockito.Mockito.mock(com.ruoyi.metal.security.FactoryScope.class));
-  var method=ProductionExecutionService.class.getDeclaredMethod("netSources",long.class);method.setAccessible(true);
-  assertEquals(List.of(new BigDecimal("20.00"),new BigDecimal("50.00")),method.invoke(service,1L));
-  event.put("origin_order_id",7L);
-  assertEquals(List.of(new BigDecimal("28.00"),new BigDecimal("42.00")),method.invoke(service,1L));
+  org.mockito.Mockito.when(jdbc.queryForList(org.mockito.ArgumentMatchers.startsWith("SELECT * FROM metal_production_material_source WHERE execution_id="),org.mockito.ArgumentMatchers.eq(1L)))
+      .thenReturn(List.of(Map.of("id",2L,"source_kind","CUSTOMER","initial_weight","40"),Map.of("id",3L,"source_kind","FACTORY","initial_weight","60")));
+  org.mockito.Mockito.when(jdbc.queryForList(org.mockito.ArgumentMatchers.startsWith("SELECT a.weight"),org.mockito.ArgumentMatchers.eq(2L))).thenReturn(List.of(Map.of("weight","20")));
+  org.mockito.Mockito.when(jdbc.queryForList(org.mockito.ArgumentMatchers.startsWith("SELECT a.weight"),org.mockito.ArgumentMatchers.eq(3L))).thenReturn(List.of(Map.of("weight","10")));
+  assertEquals(List.of(new BigDecimal("20.00"),new BigDecimal("50.00")),new ProductionSourceBalances(jdbc).net(1L));
  }
  @Test void unusedBatchRequiresNoExecutionHistoryAndNoOutstandingDocuments(){
   var row=new HashMap<String,Object>();row.put("status","OPEN");row.put("inputWeight","0.00");
@@ -59,6 +54,13 @@ class ProductionExecutionServiceTest {
   var raw=new LinkedHashMap<String,Object>();raw.put("id",900L);raw.put("planned_quantity",null);raw.put("loss_weight",null);raw.put("create_time",java.time.LocalDateTime.of(2026,11,9,18,20,21));raw.put("closed_at",java.sql.Timestamp.valueOf("2026-11-09 19:21:22"));
   var result=new ProductionExecutionService(null,null).view(raw);String saved=com.alibaba.fastjson2.JSON.toJSONString(result,com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue);var replay=com.alibaba.fastjson2.JSON.parseObject(saved);
   assertEquals(result,replay);assertTrue(replay.containsKey("plannedQuantity"));assertNull(replay.get("plannedQuantity"));assertTrue(replay.containsKey("lossWeight"));assertEquals("2026-11-09 18:20:21",result.get("createTime"));assertEquals("2026-11-09 19:21:22",result.get("closedAt"));
+ }
+ @Test void documentIdsRejectOverflowAndZeroWithTheFieldName() {
+  assertEquals(Long.MAX_VALUE, ProductionExecutionService.documentId("9223372036854775807", "人员"));
+  for (String invalid : List.of("0", "9223372036854775808", "abc")) {
+   assertEquals("人员须为正整数", assertThrows(ServiceException.class,
+       () -> ProductionExecutionService.documentId(invalid, "人员")).getMessage());
+  }
  }
  @Test void piecesAcceptDecimalTransportOnlyIfExactlyIntegral(){assertEquals(2,ProductionExecutionService.number("2.00"));assertThrows(ServiceException.class,()->ProductionExecutionService.number("2.01"));}
  @Test void supplementRequiresExplicitBatchEvenWithCompleteCreateFields(){

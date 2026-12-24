@@ -25,6 +25,34 @@ public class MaterialService extends FactoryCatalogService<MaterialRecord> {
     @Override
     protected void relations(MaterialRecord row) {
         storage.writeCatalog("material", row);
+        if (row.getDensity() == null) {
+            return;
+        }
+        saveDensity(jdbc,row.getMetalTypeId(),row.getFactoryId(),row.getDensity(),row.getDensityVersion());
+    }
+
+    static void saveDensity(org.springframework.jdbc.core.JdbcTemplate jdbc, Long metalId, Long factoryId,
+                            java.math.BigDecimal value, Integer expectedVersion) {
+        var density = BusinessDecimal.positive(value,"金属密度");
+        jdbc.queryForList("SELECT metal_type_id FROM metal_type WHERE metal_type_id=? FOR UPDATE", metalId);
+        var rules = jdbc.queryForList("SELECT version,density,del_flag FROM metal_type_quote_rule WHERE metal_type_id=? FOR UPDATE", metalId);
+        int version = rules.isEmpty() ? 0 : ((Number) rules.get(0).get("version")).intValue();
+        if (!Objects.equals(expectedVersion, version)) {
+            throw new ServiceException("金属密度配置已被修改，请刷新后重试",409);
+        }
+        if (!rules.isEmpty() && !"2".equals(rules.get(0).get("del_flag"))
+                && density.compareTo((java.math.BigDecimal)rules.get(0).get("density")) == 0) {
+            return;
+        }
+        String actor = com.ruoyi.common.utils.SecurityUtils.getUsername();
+        if (rules.isEmpty()) {
+            int saved = jdbc.update("INSERT INTO metal_type_quote_rule(metal_type_id,density,pi_value,version,del_flag,update_by) SELECT ?,?,pi_value,1,'1',? FROM metal_factory_volume_rule WHERE factory_id=?", metalId,density,actor,factoryId);
+            if (saved != 1) {
+                throw new ServiceException("工厂体积计算参数缺失");
+            }
+        } else {
+            jdbc.update("UPDATE metal_type_quote_rule SET density=?,del_flag=IF(del_flag='2','1',del_flag),version=version+1,update_by=?,update_time=NOW() WHERE metal_type_id=?", density,actor,metalId);
+        }
     }
 
     @Override

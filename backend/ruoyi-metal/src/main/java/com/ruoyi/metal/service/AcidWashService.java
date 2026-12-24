@@ -1,9 +1,11 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.util.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import java.time.LocalDate;
 import com.alibaba.fastjson2.JSON;
 import com.ruoyi.common.exception.ServiceException;
@@ -25,8 +27,8 @@ public class AcidWashService {
  private static BigDecimal d(Object x){return x==null?BigDecimal.ZERO:new BigDecimal(x.toString());}
  private void permit(String permission){if(!scope.isAdmin()&&!SecurityUtils.hasPermi(permission))throw new ServiceException("没有此操作权限",403);}
  private void read(){if(!scope.isAdmin()&&!SecurityUtils.hasPermi("metal:warehouse-order:query")&&!SecurityUtils.hasPermi("metal:warehouse-order:add"))throw new ServiceException("没有酸洗查询权限",403);}
- private static void uuid(String id){try{if(!UUID.fromString(id).toString().equals(id))throw new IllegalArgumentException();}catch(Exception e){throw new ServiceException("酸洗请求编号须为UUID");}}
- private static String hash(Object value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.toJSONString(value).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
+ private static void uuid(String id){if(id==null||!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))throw new ServiceException("酸洗请求编号须为UUID");}
+ private static String hash(Object value){return DigestUtils.sha256Hex(JSON.toJSONString(value).getBytes(StandardCharsets.UTF_8));}
  private Map<String,Object> one(String sql,Object...args){var rows=jdbc.queryForList(sql,args);if(rows.size()!=1)throw new ServiceException("酸洗批次或来源记录不存在");return rows.get(0);}
  private Map<String,Object> batch(long id,boolean lock){var row=one("SELECT * FROM metal_acid_wash_batch WHERE acid_wash_id=?",id);scope.check(n(row.get("factory_id")));if(lock){scope.lockFactories(List.of(n(row.get("factory_id"))));row=one("SELECT * FROM metal_acid_wash_batch WHERE acid_wash_id=? FOR UPDATE",id);}return row;}
  private static void version(Map<String,Object> row,Integer version){if(version==null||n(row.get("version"))!=version)throw new ServiceException("酸洗批次版本已变化，请刷新后重试",409);}

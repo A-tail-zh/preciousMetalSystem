@@ -15,6 +15,7 @@ import org.springframework.jdbc.datasource.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Uses the inherited empty-schema guard and synthetic fixtures, never an application database. */
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUCTION_BATCH_P4_TEST_JDBC_URL", matches=ProductionBatchP4MysqlTest.ISOLATED_URL)
 class CustomerWarehouseReferenceMysqlTest extends AutomaticBatchFlowMysqlTest {
     static final long OTHER=9202;
     SqlSession customers() throws Exception {
@@ -28,10 +29,10 @@ class CustomerWarehouseReferenceMysqlTest extends AutomaticBatchFlowMysqlTest {
     void rejectDelete(CustomerService service,long customer){assertEquals(409,assertThrows(ServiceException.class,()->service.delete(new Long[]{customer})).getCode());assertEquals("0",jdbc.queryForObject("SELECT del_flag FROM metal_customer WHERE customer_id=?",String.class,customer));}
     long raw(long owner,String weight,int quantity){var l=line(weight,quantity);l.put("materialId",MATERIAL);l.put("ownerId",owner);l.put("form","METAL");l.put("purity","99");return id(StorageSupport.maps(post(document("RAW_IN",List.of(l))).get("lines")).get(0).get("stockId"));}
 
-    @Test void customerPendingRealArrivalRejectsDeletionAndStillApproves(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();
+    @Test @org.junit.jupiter.api.Order(1) void customerPendingRealArrivalRejectsDeletionAndStillApproves(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();
         jdbc.update("UPDATE metal_material SET material_form='UNTREATED' WHERE material_id=?",MATERIAL);
         jdbc.update("INSERT INTO metal_line_product(production_line_id,product_id) VALUES(9151,9501)");
-        jdbc.update("INSERT INTO metal_product_process(product_id,process_id,sequence_no,theoretical_loss,loss_unit,measurement_mode,output_category,output_form) SELECT 9501,process_id,sequence_no,0,'G_PER_PIECE','PIECE',output_category,output_form FROM metal_production_order_step WHERE item_id=9801");
+        jdbc.update("INSERT INTO metal_product_process(product_id,process_id,sequence_no,theoretical_loss,loss_unit,measurement_mode,output_category,output_form) SELECT 9501,process_id,sequence_no,0,'PERCENT','PIECE',output_category,output_form FROM metal_production_order_step WHERE item_id=9801");
         com.ruoyi.common.utils.SecurityUtils.getLoginUser().getUser().setNickName("Synthetic customer guard");
         var service=new ProductionOrderService(jdbc,scope());
         try{
@@ -46,17 +47,25 @@ class CustomerWarehouseReferenceMysqlTest extends AutomaticBatchFlowMysqlTest {
         }catch(Exception e){throw new IllegalStateException(e);}status.setRollbackOnly();
     });}
 
-    @Test void customerLenderWithDebtCannotDeleteAndCanReceiveRepayment(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
+    @Test @org.junit.jupiter.api.Order(1) void customerLenderWithDebtCannotDeleteAndCanReceiveRepayment(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
         long stock=raw(OTHER,"500.00",50);var issue=line("500.00",50);issue.put("stockId",stock);issue.put("stockSliceId",slice(stock,0));issue.put("reservationLineId",UUID.randomUUID().toString());
         issue.put("stockVersion",jdbc.queryForObject("SELECT version FROM metal_storage_stock WHERE id=?",Integer.class,stock));issue.put("sliceVersion",jdbc.queryForObject("SELECT version FROM metal_storage_batch_slice WHERE id=?",Integer.class,slice(stock,0)));
         issue.put("allocations",List.of(Map.of("ownerId",OTHER,"weight","500.00","quantity",50)));automaticIssueLines(List.of(issue),1,null);
         long debt=jdbc.queryForObject("SELECT id FROM metal_storage_debt WHERE creditor_id=? AND debt_kind='BORROW'",Long.class,OTHER);
-        try(var session=customers()){rejectDelete(new CustomerService(session.getMapper(CustomerMapper.class),scope()),OTHER);}catch(Exception e){throw new IllegalStateException(e);}
+        try(var session=customers()){
+            var mapper=session.getMapper(CustomerMapper.class);
+            var balances=mapper.debtBalances(F,List.of(CUSTOMER,OTHER));
+            assertEquals(1,balances.size());
+            assertEquals(CUSTOMER,balances.getFirst().customerId());
+            assertEquals("500.00",balances.getFirst().weight().toPlainString());
+            assertEquals(50L,balances.getFirst().pieces());
+            rejectDelete(new CustomerService(mapper,scope()),OTHER);
+        }catch(Exception e){throw new IllegalStateException(e);}
         long repayment=raw(0,"500.00",50);var l=line("500.00",50);l.put("stockId",repayment);l.put("ownerId",0);l.put("debtAllocations",List.of(Map.of("debtId",debt,"weight","500.00","quantity",50)));
         post(document("OWNERSHIP_RETURN",List.of(l)));assertEquals(BigDecimal.ZERO.setScale(2),jdbc.queryForObject("SELECT remaining_weight FROM metal_storage_debt WHERE id=?",BigDecimal.class,debt));assertAllBalanced();status.setRollbackOnly();
     });}
 
-    @Test void customerPendingJsonReferencesMatchNumericAndStringIdsOnlyWhileActive(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
+    @Test @org.junit.jupiter.api.Order(1) void customerPendingJsonReferencesMatchNumericAndStringIdsOnlyWhileActive(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
         jdbc.update("INSERT INTO metal_storage_document(factory_id,number,kind,type,creator_id,reviewer_id,business_date,data) VALUES(9001,'CUSTOMER-GUARD','IN','RAW_IN',1,1,CURRENT_DATE,'{}')");
         long document=jdbc.queryForObject("SELECT id FROM metal_storage_document WHERE number='CUSTOMER-GUARD'",Long.class);
         jdbc.update("INSERT INTO metal_storage_document_line(factory_id,document_id,sequence_no,data) VALUES(9001,?,1,'{}')",document);
@@ -74,7 +83,7 @@ class CustomerWarehouseReferenceMysqlTest extends AutomaticBatchFlowMysqlTest {
         }catch(Exception e){throw new IllegalStateException(e);}status.setRollbackOnly();
     });}
 
-    @Test void customerWhitespaceOwnerInRealDraftRejectsDeletionAndApprovesWithoutCorrection(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
+    @Test @org.junit.jupiter.api.Order(1) void customerWhitespaceOwnerInRealDraftRejectsDeletionAndApprovesWithoutCorrection(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
         var l=line("100.00",10);l.put("materialId",MATERIAL);l.put("ownerId"," \t"+OTHER+"\n");l.put("form","METAL");l.put("purity","99");
         var draft=orders().create(document("RAW_IN",List.of(l)));assertEquals("DRAFT",draft.get("status"));
         assertEquals(" \t"+OTHER+"\n",StorageSupport.maps(draft.get("lines")).get(0).get("ownerId"));
@@ -85,7 +94,7 @@ class CustomerWarehouseReferenceMysqlTest extends AutomaticBatchFlowMysqlTest {
         assertAllBalanced();status.setRollbackOnly();
     });}
 
-    @Test void customerOwnershipAndActiveOrderProtectButArchivedZeroBalanceCanDelete(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();long stock=raw(OTHER,"100.00",10);
+    @Test @org.junit.jupiter.api.Order(1) void customerOwnershipAndActiveOrderProtectButArchivedZeroBalanceCanDelete(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();long stock=raw(OTHER,"100.00",10);
         try(var session=customers()){
             var service=new CustomerService(session.getMapper(CustomerMapper.class),scope());rejectDelete(service,OTHER);
             jdbc.update("UPDATE metal_storage_ownership SET weight=0,quantity=0 WHERE owner_id=?",OTHER);jdbc.update("UPDATE metal_storage_batch_slice_owner SET weight=0,quantity=0 WHERE owner_id=?",OTHER);jdbc.update("UPDATE metal_storage_stock SET net_weight=0,quantity=0 WHERE id=?",stock);
@@ -95,7 +104,7 @@ class CustomerWarehouseReferenceMysqlTest extends AutomaticBatchFlowMysqlTest {
         }catch(Exception e){throw new IllegalStateException(e);}status.setRollbackOnly();
     });}
 
-    @Test void customerPendingSettlementProtectsEvenAZeroBalanceDebtUntilCancelled(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();long stock=raw(0,"100.00",10);
+    @Test @org.junit.jupiter.api.Order(1) void customerPendingSettlementProtectsEvenAZeroBalanceDebtUntilCancelled(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();long stock=raw(0,"100.00",10);
         long event=jdbc.queryForObject("SELECT e.id FROM metal_storage_event e JOIN metal_storage_stock s ON s.origin_document_id=e.document_id WHERE s.id=?",Long.class,stock);
         jdbc.update("INSERT INTO metal_storage_debt(factory_id,event_id,stock_id,creditor_id,debtor_id,debt_kind,identity_key,identity_snapshot,category,measurement_mode,original_weight,original_quantity,remaining_weight,remaining_quantity) SELECT factory_id,?,id,?,0,'BORROW',identity_key,identity_snapshot,category,measurement_mode,100,10,0,0 FROM metal_storage_stock WHERE id=?",event,OTHER,stock);
         long debt=jdbc.queryForObject("SELECT id FROM metal_storage_debt WHERE creditor_id=?",Long.class,OTHER);
@@ -113,7 +122,7 @@ class CustomerWarehouseReferenceMysqlTest extends AutomaticBatchFlowMysqlTest {
         }catch(Exception e){throw new IllegalStateException(e);}status.setRollbackOnly();
     });}
 
-    @Test void customerReferencedMemberPreventsWholeBatchDeletion(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
+    @Test @org.junit.jupiter.api.Order(1) void customerReferencedMemberPreventsWholeBatchDeletion(){login();tx.executeWithoutResult(status->{seedCurrentBusiness();other();
         try(var session=customers()){
             var service=new CustomerService(session.getMapper(CustomerMapper.class),scope());assertThrows(ServiceException.class,()->service.delete(new Long[]{OTHER,CUSTOMER}));
             assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM metal_customer WHERE customer_id IN (?,?) AND del_flag='0'",Integer.class,OTHER,CUSTOMER));service.delete(new Long[]{OTHER});

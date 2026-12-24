@@ -20,9 +20,6 @@
     <el-table-column label="加工人员" min-width="120"><template #default="{row}">{{state.people.find(p=>String(p.id)===String(row.processorId))?.name||row.processorId}}</template></el-table-column>
     <el-table-column label="状态" width="100"><template #default="{row}">{{row.status==='OPEN'?'加工中':row.status==='CLOSED'?'已结束':row.status==='SPLIT_TRANSFERRED'?'已移交':'已取消'}}</template></el-table-column>
     <el-table-column prop="inputWeight" label="投入（g）" min-width="125"/><el-table-column prop="outputWeight" label="本记录产出（g）" min-width="145"/><el-table-column prop="outputQuantity" label="本记录件数 / 参考" min-width="155"/>
-    <el-table-column v-if="records.some(r=>Number(r.historicalOutputWeight)>0)" prop="historicalOutputWeight" label="历史承接产出（g）" min-width="160"/>
-    <el-table-column v-if="records.some(r=>Number(r.historicalOutputWeight)>0)" prop="effectiveOutputWeight" label="阶段累计产出（g）" min-width="160"/>
-    <el-table-column v-if="records.some(r=>Number(r.historicalOutputWeight)>0)" prop="effectiveOutputQuantity" label="阶段累计件数 / 参考" min-width="170"/>
     <el-table-column label="在制承接 / 移交（g）" min-width="150"><template #default="{row}">{{row.carryInWeight||'0.00'}} / {{row.carryOutWeight||'0.00'}}</template></el-table-column>
 
    </el-table>

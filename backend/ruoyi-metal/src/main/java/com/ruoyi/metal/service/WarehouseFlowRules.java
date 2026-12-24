@@ -1,7 +1,6 @@
 package com.ruoyi.metal.service;
 
 import java.math.BigDecimal;
-import java.util.UUID;
 import com.ruoyi.common.exception.ServiceException;
 
 /** Pure invariants used by reservations, individual receipts and final batch settlement. */
@@ -10,9 +9,7 @@ public final class WarehouseFlowRules {
     private WarehouseFlowRules() {}
 
     public static void requestId(String value) {
-        try {
-            if (!UUID.fromString(value).toString().equals(value)) throw new IllegalArgumentException();
-        } catch (Exception e) { throw new ServiceException("请求编号须为UUID"); }
+        if(value==null||!value.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))throw new ServiceException("请求编号须为UUID");
     }
 
     public static BigDecimal weight(BigDecimal value) {

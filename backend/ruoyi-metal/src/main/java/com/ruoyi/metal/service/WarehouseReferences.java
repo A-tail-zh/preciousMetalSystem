@@ -57,8 +57,7 @@ public final class WarehouseReferences {
     private static boolean pending(JdbcTemplate j,Long id,boolean raw){
         if(id==null)return false;
         // A JSON table scan locks unrelated handovers before filtering; seek only this catalog identity.
-        try{return !j.queryForList("SELECT l.flow_line_id FROM metal_warehouse_flow_line l FORCE INDEX (idx_flow_line_reference) STRAIGHT_JOIN metal_warehouse_flow_group g ON g.group_id=l.group_id STRAIGHT_JOIN metal_warehouse_flow f ON f.flow_id=g.flow_id WHERE l.reference_id_key=? AND l.category_key"+(raw?"='RAW'":" IN ('SEMI','FINISHED')")+" AND f.status IN ('WAITING','COLLECTING','RETURNED') AND g.status<>'SUPERSEDED' LIMIT 1 FOR SHARE NOWAIT",id.toString()).isEmpty();}
-        catch(org.springframework.dao.DataAccessException e){if(e.getMostSpecificCause() instanceof java.sql.SQLException sql&&sql.getErrorCode()==3572)throw new ServiceException("关联仓储记录正在处理中，请稍后重试");throw e;}
+        return !j.queryForList("SELECT l.flow_line_id FROM metal_warehouse_flow_line l FORCE INDEX (idx_flow_line_reference) STRAIGHT_JOIN metal_warehouse_flow_group g ON g.group_id=l.group_id STRAIGHT_JOIN metal_warehouse_flow f ON f.flow_id=g.flow_id WHERE l.reference_id_key=? AND l.category_key"+(raw?"='RAW'":" IN ('SEMI','FINISHED')")+" AND f.status IN ('WAITING','COLLECTING','RETURNED') AND g.status<>'SUPERSEDED' LIMIT 1 FOR SHARE NOWAIT",id.toString()).isEmpty();
     }
     private static void pendingReference(JdbcTemplate j,Long id,boolean raw){if(pending(j,id,raw))throw new ServiceException("资料存在待确认仓储或加工交接引用，请先处理对应申请");}
 

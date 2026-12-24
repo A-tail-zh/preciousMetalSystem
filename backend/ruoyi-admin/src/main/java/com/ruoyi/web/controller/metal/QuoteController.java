@@ -26,23 +26,27 @@ public class QuoteController extends BaseController {
     /** Uses exactly the same renderer as the downloaded quotation workbook. */
     @PostMapping("/metal/quotation/image")
     @PreAuthorize("@ss.hasPermi('metal:quotation:list')")
-    public AjaxResult image(@Valid @RequestBody com.ruoyi.metal.catalog.CalculationRequest input) {
+    public AjaxResult image(@Valid @RequestBody com.ruoyi.metal.catalog.CalculationRequest input) throws java.io.IOException {
         return success((Object) ("data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(images.render(input.category(), input.dimensions()))));
     }
 
 
     @GetMapping("/metal/metal-types")
-    @PreAuthorize("@ss.hasAnyPermi('metal:metal-type:list,metal:material:list,metal:material:query,metal:material:add,metal:material:edit,metal:material:remove,metal:product:list,metal:product:query,metal:product:add,metal:product:edit,metal:product:remove,metal:quote-rule:list,metal:quote-rule:edit,metal:quotation:list')")
+    @PreAuthorize("@ss.hasAnyPermi('metal:metal-type:list,metal:metal-type:edit,metal:metal-type:add,metal:production-line:list,metal:material:list,metal:material:query,metal:material:add,metal:material:edit,metal:material:remove,metal:product:list,metal:product:query,metal:product:add,metal:product:edit,metal:product:remove,metal:quote-rule:list,metal:quote-rule:edit,metal:quotation:list')")
     public AjaxResult metals(@RequestParam(name="factoryId",required=false) Long factoryId){return success(service.metals(factoryId));}
-    public record MetalName(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=100) String name,@jakarta.validation.constraints.Positive Long factoryId){}
+    public record MetalName(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Digits(integer=14,fraction=6) java.math.BigDecimal density,@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=100) String name,@jakarta.validation.constraints.Positive Long factoryId){}
     @PostMapping("/metal/metal-types")
     @PreAuthorize("@ss.hasPermi('metal:metal-type:add')")
     @Log(title="新增金属类型",businessType=BusinessType.INSERT)
-    public AjaxResult addMetal(@Valid @RequestBody MetalName input){return success().put("id",service.addMetal(input.name(),input.factoryId()));}
-    @DeleteMapping("/metal/metal-types/{id}")
-    @PreAuthorize("@ss.hasPermi('metal:metal-type:remove')")
-    @Log(title="删除金属类型",businessType=BusinessType.DELETE)
-    public AjaxResult removeMetal(@PathVariable Long id){service.removeMetal(id);return success();}
+    public AjaxResult addMetal(@Valid @RequestBody MetalName input){return success().put("id",service.addMetal(input.name(),input.factoryId(),input.density()));}
+    public record DensityInput(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Digits(integer=14,fraction=6) java.math.BigDecimal density, @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.PositiveOrZero Integer version){}
+    @PutMapping("/metal/metal-types/{id}/density")
+    @PreAuthorize("@ss.hasPermi('metal:metal-type:edit')")
+    @Log(title="修改金属密度",businessType=BusinessType.UPDATE)
+    public AjaxResult updateDensity(@PathVariable Long id,@Valid @RequestBody DensityInput input){
+        service.updateDensity(id,input.density(),input.version());
+        return success();
+    }
     @GetMapping("/metal/quote-rule/list")
     @PreAuthorize("@ss.hasPermi('metal:quote-rule:list')")
     public AjaxResult rules(@RequestParam(required=false) Long metalTypeId,@RequestParam(name="factoryId",required=false) Long factoryId){return success(service.rules(metalTypeId,factoryId));}

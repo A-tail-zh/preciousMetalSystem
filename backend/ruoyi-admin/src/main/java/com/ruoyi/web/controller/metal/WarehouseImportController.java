@@ -11,6 +11,9 @@ import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.framework.web.exception.InputValidationErrors;
+import com.ruoyi.framework.web.exception.InputPayloadValidation;
+import com.ruoyi.metal.service.WarehouseImportService;
 import com.ruoyi.metal.catalog.WarehouseRequests.Line;
 import com.ruoyi.metal.security.FactoryScope;
 /**
@@ -59,25 +62,82 @@ public class WarehouseImportController {
  @PostMapping("/import") @PreAuthorize("@ss.hasPermi('metal:warehouse-order:import')")
  public AjaxResult parse(@RequestParam MultipartFile file,@RequestParam Long factoryId,@RequestParam Long warehouseId,@RequestParam String type,@RequestParam(required=false) Long workOrderId,@RequestParam(required=false) Long itemId,@RequestParam(required=false) Long processId,@RequestParam(required=false) Long batchId,@RequestParam(required=false) String existingLines,@RequestParam(required=false) String submissionDraft)throws Exception{
   scope.check(factoryId);var customerVersions=new HashMap<Long,Integer>();if("RAW_IN".equals(type))for(var c:imports.customerReferences(factoryId))customerVersions.put(Long.valueOf(c.get("id").toString()),((Number)c.get("version")).intValue());if(file.isEmpty()||file.getSize()>5*1024*1024)throw new ServiceException("请上传不超过5MB的xlsx模板");var result=new ArrayList<Line>();
+  List<Map<String,String>> fieldErrors = new ArrayList<>();
+  List<Integer> sheetRows = new ArrayList<>();
   try(var book=new XSSFWorkbook(file.getInputStream())){
    if(book.getNumberOfSheets()==0)throw new ServiceException("模板没有物料清单");var sheet=book.getSheetAt(0);if(sheet.getLastRowNum()>1000)throw new ServiceException("模板最多1000行");
    var header=sheet.getRow(0);if(header==null)throw new ServiceException("模板缺少表头");var headers=new ArrayList<String>();for(int i=0;i<header.getLastCellNum();i++)headers.add(value(header,i));while(!headers.isEmpty()&&headers.get(headers.size()-1).isEmpty())headers.remove(headers.size()-1);var positions=WarehouseTemplateLayout.identify(headers,type);
    for(int n=1;n<=sheet.getLastRowNum();n++){
-    var row=sheet.getRow(n);if(row==null)continue;boolean empty=true;for(int i=0;i<row.getLastCellNum();i++)if(!value(row,i).isEmpty())empty=false;if(empty)continue;
-    final Row current=row;java.util.function.Function<String,String> at=key->positions.containsKey(key)?value(current,positions.get(key)):"";
-    try{
+    Row row = sheet.getRow(n);
+    if (row == null) {
+     continue;
+    }
+    int sheetRow = n + 1;
+    String path = "rows[" + n + "]";
+    Map<String,String> cells = new LinkedHashMap<>();
+    Set<String> invalidKeys = new HashSet<>();
+    for (var column : positions.entrySet().stream().sorted(Map.Entry.comparingByValue()).toList()) {
+     String key = column.getKey();
+     try {
+      String text = value(row, column.getValue());
+      cells.put(key,text);
+      if (text.isEmpty()) {
+       continue;
+      }
+      switch (key) {
+       case "inventoryId","sourceLineId","referenceId","quantity","releaseId","skipPermitId","referenceQuantity","customerId" -> Long.parseLong(text);
+       case "materialOwnership" -> { if (!Set.of("工厂自有","厂料","FACTORY","客户料","CUSTOMER").contains(text)) throw new ServiceException("材料归属须填写客户料或厂料"); }
+       case "powderOrigin" -> { if (!Set.of("原生","NATIVE","回收再生","回收","RECYCLED").contains(text)) throw new ServiceException("铱粉来源须填写原生或回收再生"); }
+       case "skipPermitVersion" -> Integer.parseInt(text);
+       case "grossWeight","netWeight","impurity","purity" -> dec(text,InputValidationErrors.label(key));
+       default -> { }
+      }
+     } catch (NumberFormatException invalid) {
+      invalidKeys.add(key);
+      cells.remove(key);
+      fieldErrors.add(InputValidationErrors.field(path + "." + key, "IntegerFormat", "第" + sheetRow + "行：" + InputValidationErrors.label(key) + "须为范围内的整数"));
+     } catch (ServiceException invalid) {
+      invalidKeys.add(key);
+      cells.remove(key);
+      fieldErrors.add(InputValidationErrors.field(path + "." + key, "InvalidCell", "第" + sheetRow + "行：" + invalid.getMessage()));
+     }
+    }
+    if (invalidKeys.isEmpty() && cells.values().stream().allMatch(String::isEmpty)) {
+     continue;
+    }
+    java.util.function.Function<String,String> at = key -> cells.getOrDefault(key,"");
+    try {
      BigDecimal gross=dec(at.apply("grossWeight"),"毛重"),impurity=dec(at.apply("impurity"),"杂质"),net=dec(at.apply("netWeight"),"实测净重");if(net==null&&gross!=null)net=com.ruoyi.metal.service.BusinessDecimal.round(gross).subtract(impurity==null?BigDecimal.ZERO:com.ruoyi.metal.service.BusinessDecimal.round(impurity));
      String category=positions.containsKey("category")?at.apply("category"):WarehouseTemplateLayout.category(type);if(category==null&&Set.of("RAW_RETURN","EXCHANGE_OUT").contains(type))category="RAW";
      Line line=new Line(id(at.apply("inventoryId")),id(at.apply("sourceLineId")),category==null||category.isEmpty()?null:category,id(at.apply("referenceId")),at.apply("batchNo"),net,at.apply("quantity").isEmpty()?0L:Long.valueOf(at.apply("quantity")),gross,impurity,dec(at.apply("purity"),"纯度"),at.apply("organization"),at.apply("purpose"),at.apply("remark"),at.apply("receivingOrganization"),id(at.apply("releaseId")),id(at.apply("skipPermitId")),at.apply("skipPermitVersion").isEmpty()?null:Integer.valueOf(at.apply("skipPermitVersion")),id(at.apply("referenceQuantity")),id(at.apply("customerId")),customerVersions.get(id(at.apply("customerId"))),switch(at.apply("materialOwnership")){case "工厂自有","厂料","FACTORY"->"FACTORY";case "客户料","CUSTOMER"->"CUSTOMER";case ""->null;default->throw new ServiceException("材料归属须填写客户料或厂料");},switch(at.apply("powderOrigin")){case "原生","NATIVE"->"NATIVE";case "回收再生","回收","RECYCLED"->"RECYCLED";case ""->null;default->throw new ServiceException("铱粉来源须填写原生或回收再生");});
-     var errors=validator.validate(line);if(!errors.isEmpty()){var error=errors.iterator().next();throw new IllegalArgumentException(com.ruoyi.framework.web.exception.InputValidationErrors.label(error.getPropertyPath().toString())+"格式、长度或精度不符合要求");}if(net==null||net.signum()<0||(!"RAW_RETURN".equals(type)&&net.signum()==0)||line.quantity()<0)throw new IllegalArgumentException("RAW_RETURN".equals(type)?"净重不能小于0，数量不能为负":"净重须大于0，数量不能为负");result.add(line);
-    }catch(NumberFormatException e){throw new ServiceException("第"+(n+1)+"行：编号、数量或版本须为范围内的整数");}catch(Exception e){throw new ServiceException("第"+(n+1)+"行数据无效："+e.getMessage());}
+     for (var violation : validator.validate(line).stream().sorted(Comparator.comparing(v -> v.getPropertyPath().toString())).toList()) {
+      String key = violation.getPropertyPath().toString();
+      if (invalidKeys.contains(key) || "netWeight".equals(key) && net == null) {
+       continue;
+      }
+      fieldErrors.add(InputValidationErrors.field(path + "." + key, "InvalidCell", "第" + sheetRow + "行：" + InputValidationErrors.label(key) + "格式、长度或精度不符合要求"));
+     }
+     if (!invalidKeys.contains("netWeight") && !invalidKeys.contains("grossWeight") && (net == null || net.signum() < 0 || !"RAW_RETURN".equals(type) && net.signum() == 0)) {
+      fieldErrors.add(InputValidationErrors.field(path + ".netWeight", "InvalidWeight", "第" + sheetRow + "行：" + ("RAW_RETURN".equals(type) ? "净重不能小于0" : "净重须大于0")));
+     }
+     if (line.quantity() < 0) {
+      fieldErrors.add(InputValidationErrors.field(path + ".quantity", "InvalidQuantity", "第" + sheetRow + "行：数量不能为负"));
+     }
+     result.add(line);
+     sheetRows.add(sheetRow);
+    } catch (ServiceException invalid) {
+     fieldErrors.add(InputValidationErrors.field(path, "InvalidRow", "第" + sheetRow + "行：" + invalid.getMessage()));
+    }
    }
+  }
+  if (!fieldErrors.isEmpty()) {
+   return InputValidationErrors.response(fieldErrors);
   }
   if(result.isEmpty())throw new ServiceException("模板没有物料明细");
   int existingCount=0;
   if("PROCESS_RAW_RETURN".equals(type)&&existingLines!=null&&!existingLines.isBlank()){
    if(existingLines.length()>1048576)throw new ServiceException("已有明细过长");
-   List<Line> drafts;try{var inputErrors=com.ruoyi.framework.web.exception.InputPayloadValidation.check(com.ruoyi.framework.web.exception.InputPayloadValidation.parse(existingLines),Line[].class);if(!inputErrors.isEmpty())throw new ServiceException(inputErrors.get(0).get("message"));drafts=com.alibaba.fastjson2.JSON.parseArray(existingLines,Line.class);}catch(Exception e){throw new ServiceException("已有加工余料明细格式无效");}
+   List<Line> drafts;try{var inputErrors=com.ruoyi.framework.web.exception.InputPayloadValidation.check(com.ruoyi.framework.web.exception.InputPayloadValidation.parse(existingLines),Line[].class);if(!inputErrors.isEmpty())return InputValidationErrors.response(inputErrors);drafts=com.alibaba.fastjson2.JSON.parseArray(existingLines,Line.class);}catch(com.fasterxml.jackson.core.JsonProcessingException | com.alibaba.fastjson2.JSONException e){throw new ServiceException("已有加工余料明细格式无效");}
    if(drafts==null||drafts.size()>1000)throw new ServiceException("已有明细超过限制");
    existingCount=drafts.size();var combined=new ArrayList<Line>(drafts);combined.addAll(result);result=combined;
   }
@@ -87,10 +147,19 @@ public class WarehouseImportController {
    com.ruoyi.metal.catalog.OutboundSubmissionRequests.Preview draft;
    try{
     var errors=com.ruoyi.framework.web.exception.InputPayloadValidation.check(com.ruoyi.framework.web.exception.InputPayloadValidation.parse(submissionDraft),com.ruoyi.metal.catalog.OutboundSubmissionRequests.Preview.class);
-    if(!errors.isEmpty())throw new ServiceException(errors.get(0).get("message"));
+    if(!errors.isEmpty())return InputValidationErrors.response(errors);
     draft=com.alibaba.fastjson2.JSON.parseObject(submissionDraft,com.ruoyi.metal.catalog.OutboundSubmissionRequests.Preview.class);
-    if(draft==null||!validator.validate(draft).isEmpty())throw new ServiceException("多仓草稿字段不完整");
-   }catch(Exception e){throw new ServiceException("多仓领料草稿格式无效，请刷新后重试");}
+    if (draft == null) {
+     throw new ServiceException("多仓草稿字段不完整");
+    }
+    var violations = validator.validate(draft).stream().map(v -> {
+     String field = v.getPropertyPath().toString();
+     return InputValidationErrors.field(field,"InvalidDraft",InputValidationErrors.label(field) + "格式或内容不符合要求");
+    }).sorted(Comparator.comparing(v -> v.get("field"))).toList();
+    if (!violations.isEmpty()) {
+     return InputValidationErrors.response(violations);
+    }
+   }catch(com.fasterxml.jackson.core.JsonProcessingException | com.alibaba.fastjson2.JSONException e){throw new ServiceException("多仓领料草稿格式无效，请刷新后重试");}
    if(!Objects.equals(factoryId,draft.factoryId())||!Objects.equals(workOrderId,draft.workOrderId())||!Objects.equals(itemId,draft.itemId())||!Objects.equals(processId,draft.processId())||!Objects.equals(batchId,draft.batchId()))throw new ServiceException("导入与多仓草稿的生产关联不一致，请重新选择");
    var groups=new ArrayList<com.ruoyi.metal.catalog.OutboundSubmissionRequests.Group>();boolean found=false;
    for(var group:draft.groups()){
@@ -99,10 +168,26 @@ public class WarehouseImportController {
    }
    if(!found)throw new ServiceException("导入仓库不在本次提交中");
    newBatch="NEW".equals(draft.batchAction());
-   try{outboundDrafts.requireValid(outboundDrafts.previewImport(new com.ruoyi.metal.catalog.OutboundSubmissionRequests.Preview(factoryId,workOrderId,itemId,processId,batchId,draft.batchVersion(),groups,draft.batchAction(),draft.plannedQuantity())));}
+   try{outboundDrafts.requireValid(outboundDrafts.previewImport(new com.ruoyi.metal.catalog.OutboundSubmissionRequests.Preview(factoryId,workOrderId,itemId,processId,batchId,draft.batchVersion(),groups,draft.batchAction(),draft.plannedQuantity()),WarehouseImportController::read));}
    catch(com.ruoyi.metal.service.OutboundFieldException e){var response=AjaxResult.error(e.getMessage());response.put("fieldErrors",e.fields());return response;}
   }
-  var input=new com.ruoyi.metal.service.WarehouseImportService.Input(factoryId,warehouseId,type,workOrderId,itemId,processId,result,Map.of("name",file.getOriginalFilename()==null?"":file.getOriginalFilename(),"bytes",file.getSize(),"sha256",HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(file.getBytes()))),batchId);var preview=newBatch?imports.previewNewBatch(input):imports.preview(input);return AjaxResult.success(preview.subList(existingCount,preview.size()));
+  var input=new com.ruoyi.metal.service.WarehouseImportService.Input(factoryId,warehouseId,type,workOrderId,itemId,processId,result,Map.of("name",file.getOriginalFilename()==null?"":file.getOriginalFilename(),"bytes",file.getSize(),"sha256",HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(file.getBytes()))),batchId);int offset = existingCount;
+  var preview=imports.preview(input,newBatch, inspection -> read(inspection, index -> {
+   int uploaded = index - 2 - offset;
+   return uploaded >= 0 && uploaded < sheetRows.size() ? sheetRows.get(uploaded) : index;
+  }));return AjaxResult.success(preview.subList(existingCount,preview.size()));
+ }
+ static WarehouseImportService.Result read(WarehouseImportService.Inspection inspection) {
+  return read(inspection, java.util.function.IntUnaryOperator.identity());
+ }
+ private static WarehouseImportService.Result read(WarehouseImportService.Inspection inspection, java.util.function.IntUnaryOperator displayRow) {
+  try {
+   return new WarehouseImportService.Result(inspection.readRows(), 0, null, null);
+  } catch (ServiceException error) {
+   int row = inspection.sheetRow();
+   String message = inspection.errorMessage(error.getMessage(), displayRow);
+   return new WarehouseImportService.Result(List.of(), row, message, error.getCode());
+  }
  }
  private static String value(Row row,int index){if(row==null)return "";var cell=row.getCell(index);if(cell==null)return "";if(cell.getCellType()==CellType.FORMULA)throw new ServiceException("模板不支持公式单元格");return new DataFormatter().formatCellValue(cell).trim();}
  private static Long id(String value){return value.isEmpty()?null:Long.valueOf(value);}

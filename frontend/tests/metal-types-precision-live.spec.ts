@@ -11,7 +11,7 @@ test('registered real product and rule forms share a new metal and preserve the 
   await context.addCookies([{name:'Admin-Token',value:f.admin,url:'http://127.0.0.1:5173'}]);await page.goto('/metal/product');await page.getByRole('button',{name:'添加',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'添加产品',exact:true});const code='METAL_UI_'+f.suffix;
   await chooseQuoteOption(page,dialog,'所属工厂',f.prefix+'厂A');await dialog.getByLabel(/产品编号$/).fill(code);await dialog.getByLabel(/产品名称$/).fill(f.prefix+'新金属杆');await dialog.getByRole('button',{name:'添加金属类型',exact:true}).click();
-  const metalDialog=page.getByRole('dialog',{name:'添加金属类型',exact:true}),metalName=f.prefix+'金属';await metalDialog.getByRole('textbox').fill(metalName);
+  const metalDialog=page.getByRole('dialog',{name:'添加金属类型',exact:true}),metalName=f.prefix+'金属';await metalDialog.getByLabel('金属名称',{exact:true}).fill(metalName);await metalDialog.getByLabel('金属密度（g/cm³）').fill('21.46');
   const added=page.waitForResponse(r=>r.url().endsWith('/metal/metal-types')&&r.request().method()==='POST');await metalDialog.getByRole('button',{name:'保存',exact:true}).click();const metalBody=await(await added).json();expect(metalBody.code).toBe(200);f.made.metalTypes.push(String(metalBody.id));await expect(metalDialog).not.toBeVisible();
   // Wait through a real background refresh before choosing a product shape.
   await page.waitForTimeout(6500);await expect(dialog.getByRole('combobox',{name:/产品类型$/})).toBeEnabled();
@@ -20,9 +20,9 @@ test('registered real product and rule forms share a new metal and preserve the 
   const saved=page.waitForResponse(r=>r.url().endsWith('/metal/product')&&r.request().method()==='POST');await dialog.getByRole('button',{name:'确定',exact:true}).click();const productBody=await(await saved).json();expect(productBody.code).toBe(200);f.made.products.push(String(productBody.id));await expect(dialog).not.toBeVisible();
   const product=await detail('/metal/product',productBody.id,f.admin);expect(product.metalTypeId).toBe(String(metalBody.id));expect(product.productType).toBe('杆');expect(product.dimensions.outerDiameter).toBe('2.01');expect(Number(product.volume).toFixed(2)).toBe((Number(originalPi.piValue)*2.01**2/2).toFixed(2));
   await page.goto('/metal/quote-rule');await chooseQuoteOption(page,page.locator('.factory-form'),'所属工厂',f.prefix+'厂A');await page.getByRole('button',{name:'增加报价',exact:true}).click();await expect(page.getByLabel('密度（g/cm³）',{exact:true})).toBeFocused();await page.getByRole('combobox',{name:'金属类型',exact:true}).press('ArrowDown');await page.getByRole('option',{name:metalName,exact:true}).click();
-  for(const[label,value]of [['密度（g/cm³）','21.455'],['粉料加工单价（元/g）','1.235'],['非粉料加工单价（元/g）','2'],['欠料加工单价（元/g）','0'],['理论损失单价（元/g）','4']])await page.getByLabel(label,{exact:true}).fill(value);
+  for(const[label,value]of [['来料定制加工费','1.235'],['欠料定制加工费','0'],['金属单价（元/g）','4']])await page.getByRole('textbox',{name:label,exact:true}).fill(value);
   const configured=page.waitForResponse(r=>r.url().endsWith('/metal/quote-rule')&&r.request().method()==='PUT');await page.getByRole('button',{name:'保存配置',exact:true}).click();expect((await(await configured).json()).code).toBe(200);
-  const rule=ok(await api('/metal/quote-rule?metalTypeId='+metalBody.id+'&factoryId='+f.factoryA,f.admin)).data;expect(rule).toMatchObject({density:'21.46',powderPrice:'1.24',shortagePrice:'0.00'});
+  const rule=ok(await api('/metal/quote-rule?metalTypeId='+metalBody.id+'&factoryId='+f.factoryA,f.admin)).data;expect(rule).toMatchObject({density:'21.46',materialPrice:'1.24',shortagePrice:'0.00'});
   await page.goto('/metal/product');await page.getByRole('row').filter({hasText:code}).getByRole('button',{name:'编辑',exact:true}).click();
   const edit=page.getByRole('dialog',{name:'编辑产品',exact:true}),weight=edit.getByLabel(/理论成品净重（g）$/);
   await expect(weight).toHaveAttribute('readonly','');await edit.getByLabel(/长度（cm）$/).fill('2');await edit.getByLabel(/长度（cm）$/).press('Tab');

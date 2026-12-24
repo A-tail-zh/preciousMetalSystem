@@ -18,23 +18,23 @@ async function setup(page:Page,preview:(type:string)=>Promise<any>){
  return {d,calls}
 }
 async function choose(page:Page,type:string){await page.getByRole('dialog').getByRole('combobox',{name:/产品类型$/}).press('ArrowDown');await page.getByRole('option',{name:type,exact:true}).click()}
-async function rod(page:Page){await choose(page,'杆');const d=page.getByRole('dialog');await d.getByLabel('内径（cm）',{exact:true}).fill('0');await d.getByLabel('外径（cm）',{exact:true}).fill('2');await d.getByLabel('长度（cm）',{exact:true}).fill('1');await d.getByRole('heading').click()}
+async function fillVolume(page:Page){await choose(page,'后热器/模具');const d=page.getByRole('dialog');await d.getByLabel('体积（cm³）',{exact:true}).fill('6.28');await d.getByRole('heading').click()}
 test('late preview cannot replace a newer type result',async({page})=>{
  let release!:()=>void;const gate=new Promise<void>(resolve=>release=resolve)
- const {d,calls}=await setup(page,async type=>{if(type==='杆'){await gate;return {code:200,data:{volume:'6.28',weight:'142.24'}}}return {code:200,data:{volume:'1.00',weight:'22.65'}}})
+ const {d,calls}=await setup(page,async type=>{if(type==='后热器/模具'){await gate;return {code:200,data:{volume:'6.28',weight:'142.24'}}}return {code:200,data:{volume:'1.00',weight:'22.65'}}})
  try{
-  await rod(page);await expect.poll(()=>calls.includes('杆')).toBeTruthy();await choose(page,'方形盖')
-  for(const label of ['长（cm）','宽（cm）','高（cm）'])await d.getByLabel(label,{exact:true}).fill('1')
+  await fillVolume(page);await expect.poll(()=>calls.includes('后热器/模具')).toBeTruthy();await choose(page,'方形靶材/方形盖')
+  for(const label of ['长度（cm）','宽（cm）','厚度（cm）'])await d.getByLabel(label,{exact:true}).fill('1')
   await d.getByRole('heading').click();await expect(d.getByLabel('产品体积（cm³）',{exact:true})).toHaveValue('1.00');release()
-  await expect(d.getByLabel('理论成品净重（g）',{exact:true})).toHaveValue('22.65');await expect(d.getByLabel('外径（cm）',{exact:true})).toHaveCount(0)
+  await expect(d.getByLabel('理论成品净重（g）',{exact:true})).toHaveValue('22.65');await expect(d.getByLabel('体积（cm³）',{exact:true})).toHaveCount(0)
  }finally{release()}
 })
 test('closing and reopening invalidates an in-flight preview',async({page})=>{
  let release!:()=>void;const gate=new Promise<void>(resolve=>release=resolve)
  const {d,calls}=await setup(page,async()=>{await gate;return {code:200,data:{volume:'6.28',weight:'142.24'}}})
- try{await rod(page);await expect.poll(()=>calls.length).toBeGreaterThan(0);await d.getByRole('button',{name:'取消',exact:true}).click();await page.getByRole('button',{name:'添加',exact:true}).click();release();await expect(d.getByLabel('产品体积（cm³）',{exact:true})).toHaveValue('');await expect(d.getByLabel('理论成品净重（g）',{exact:true})).toHaveValue('')}finally{release()}
+ try{await fillVolume(page);await expect.poll(()=>calls.length).toBeGreaterThan(0);await d.getByRole('button',{name:'取消',exact:true}).click();await page.getByRole('button',{name:'添加',exact:true}).click();release();await expect(d.getByLabel('产品体积（cm³）',{exact:true})).toHaveValue('');await expect(d.getByLabel('理论成品净重（g）',{exact:true})).toHaveValue('')}finally{release()}
 })
 test('preview failure clears the result and keeps dimension input',async({page})=>{
- const {d}=await setup(page,async()=>({code:500,msg:'夹角或尺寸无效，请核对'}));await rod(page)
- await expect(d.getByRole('alert')).toContainText('夹角或尺寸无效');await expect(d.getByLabel('外径（cm）',{exact:true})).toHaveValue('2.00');await expect(d.getByLabel('产品体积（cm³）',{exact:true})).toHaveValue('')
+ const {d}=await setup(page,async()=>({code:500,msg:'夹角或尺寸无效，请核对'}));await fillVolume(page)
+ await expect(d.getByRole('alert')).toContainText('夹角或尺寸无效');await expect(d.getByLabel('体积（cm³）',{exact:true})).toHaveValue('6.28');await expect(d.getByLabel('产品体积（cm³）',{exact:true})).toHaveValue('')
 })

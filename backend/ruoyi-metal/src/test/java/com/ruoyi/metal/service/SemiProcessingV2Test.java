@@ -32,6 +32,7 @@ class SemiProcessingV2Test {
                 "customer","客户","product_id",7L,"product_snapshot","{\"specification\":\"10cm\",\"metalTypeId\":2}"));
         final Map<String,Object> release=new HashMap<>(Map.of("release_id",9L,"inventory_id",1L,"work_order_id",1L,"status","ACTIVE"));
         Fixture() {
+            target.put("product_snapshot", item.get("product_snapshot"));
             when(jdbc.queryForList(anyString(),any(Object[].class))).thenAnswer(call->{
                 String sql=call.getArgument(0);
                 if(sql.contains("metal_warehouse_order_line"))return List.of();
@@ -115,15 +116,36 @@ class SemiProcessingV2Test {
         doReturn(List.of(f.stock)).when(f.jdbc).queryForList(startsWith("SELECT * FROM metal_inventory"),any(Object[].class));
         doReturn(List.of()).when(f.jdbc).queryForList(contains("FROM metal_stock_reservation"),any(Object[].class));
         var imports=mock(WarehouseImportService.class);
-        when(imports.inspect(any())).thenReturn(List.of(Map.of("inventoryId","1","netWeight","10","quantity",1L,"releaseId",9L)));
+        when(imports.inspectGroup(any(), anyBoolean(), anyMap(), any())).thenAnswer(call -> {
+            try {
+                f.semi.validateSource(f.stock,f.target,9L);
+                return new WarehouseImportService.Result(List.of(Map.of("inventoryId","1","netWeight","10",
+                    "effectiveMeasurementMode","PIECE","quantity",1L,"releaseId",9L)),0,null,null);
+            } catch (ServiceException error) {
+                return new WarehouseImportService.Result(List.of(),2,error.getMessage(),error.getCode());
+            }
+        });
         var draft=new OutboundDraftService(f.jdbc,f.scope,mock(WarehouseService.class),imports);
         var line=new Line(1L,null,"SEMI",7L,"LOT",java.math.BigDecimal.TEN,1L,null,null,null,null,null,null);
         var request=new OutboundSubmissionRequests.Preview(1L,2L,20L,30L,null,null,List.of(new OutboundSubmissionRequests.Group(2L,null,List.of(line)))).request();
-        var preview=draft.inspectConfirmation(request);
+        var preview=draft.inspectConfirmation(request,WarehouseImportReader::read);
         assertEquals(List.of(),preview.get("fieldErrors"));assertEquals(1L,preview.get("totalQuantity"));
         assertEquals("1",((Map<?,?>)preview.get("entrySummary")).get("filledQuantity"));
         f.stock.put("smelting_status","UNVERIFIED");
-        assertFalse(((List<?>)draft.inspectConfirmation(request).get("fieldErrors")).isEmpty());
+        assertFalse(((List<?>)draft.inspectConfirmation(request,WarehouseImportReader::read).get("fieldErrors")).isEmpty());
+        doReturn(new WarehouseImportService.Result(List.of(),3,"第3行：库存不可用",400),
+            new WarehouseImportService.Result(List.of(),2,"第2行：库存不足",400))
+            .when(imports).inspectGroup(any(),anyBoolean(),anyMap(),any());
+        var other = new Line(2L,null,"SEMI",7L,"LOT2",java.math.BigDecimal.TEN,1L,null,null,null,null,null,null);
+        var groups = List.of(new OutboundSubmissionRequests.Group(2L,null,List.of(line,other)),
+            new OutboundSubmissionRequests.Group(3L,null,List.of(line)));
+        var multi = new OutboundSubmissionRequests.Preview(1L,2L,20L,30L,null,null,groups).request();
+        var error = assertThrows(OutboundFieldException.class, () ->
+            draft.requireValid(draft.inspectConfirmation(multi,WarehouseImportReader::read)));
+        assertEquals(List.of("groups[0].lines[1].inventoryId","groups[1].lines[0].inventoryId"),
+            error.fields().stream().map(field -> field.get("field")).toList());
+        assertEquals(List.of("仓库2：第3行：库存不可用","仓库3：第2行：库存不足"),
+            error.fields().stream().map(field -> field.get("message")).toList());
         verify(f.jdbc,never()).update(anyString(),any(Object[].class));
     }
 

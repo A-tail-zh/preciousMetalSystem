@@ -1,8 +1,10 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import java.util.*;
 import jakarta.validation.constraints.*;
 import com.ruoyi.common.exception.ServiceException;
@@ -81,5 +83,5 @@ public class RawPlanService {
         String actor=SecurityUtils.getLoginUser().getUser().getNickName();
         jdbc.update("INSERT INTO metal_raw_plan_change(request_id,request_hash,work_order_id,item_id,old_weight,new_weight,reason,actor_id,actor_name) VALUES(?,?,?,?,?,?,?,?,?)",input.requestId(),hash,work,input.itemId(),items.get(0).get("planned_input_weight"),weight,input.reason().trim(),SecurityUtils.getUserId(),actor==null||actor.isBlank()?SecurityUtils.getUsername():actor);
     }
-    private static String hash(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
+    private static String hash(String value){return DigestUtils.sha256Hex(value.getBytes(StandardCharsets.UTF_8));}
 }

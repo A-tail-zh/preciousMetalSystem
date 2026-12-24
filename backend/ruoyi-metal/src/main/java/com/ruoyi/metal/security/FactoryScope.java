@@ -106,7 +106,7 @@ public class FactoryScope {
         if(!(owner instanceof Number number))throw new ServiceException("历史公共资料不能用于新业务，请创建本厂资料",403);
         Long factory=number.longValue();check(factory);
         if(Set.of("product","material").contains(kind))requireCatalog("metal",asCatalogId(rows.get(0).get("metal_type_id")),factory);
-        if(kind.equals("process"))requireCatalog("process-type",asCatalogId(rows.get(0).get("process_type")),factory);
+        if(kind.equals("process") && rows.get(0).get("process_type") != null)requireCatalog("process-type",asCatalogId(rows.get(0).get("process_type")),factory);
         return factory;
     }
 

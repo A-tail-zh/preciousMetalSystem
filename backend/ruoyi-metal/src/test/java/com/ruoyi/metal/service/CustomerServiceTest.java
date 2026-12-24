@@ -49,6 +49,19 @@ class CustomerServiceTest {
         var q=new ListQuery();service.list(q);verify(mapper).listFiltered(7L,q);
         q.setFactoryId(8L);assertThrows(ServiceException.class,()->service.list(q));verify(mapper,times(1)).listFiltered(any(),any());
     }
+    @Test void listOnlyLoadsOutstandingBalancesWithDebtPermission() {
+        var query = new ListQuery();
+        var customer = existing(9, 7);
+        when(mapper.listFiltered(7L, query)).thenReturn(List.of(customer));
+        assertNull(service.list(query).getFirst().getDebtBalance());
+        verify(mapper, never()).debtBalances(any(), any());
+
+        security.when(() -> SecurityUtils.hasPermi("metal:material-debt:list")).thenReturn(true);
+        var gold = new CustomerRecord.DebtMaterial(9L, "金粉", "M1", "", "99", "POWDER", "WEIGHT", new java.math.BigDecimal("12.50"), 0L);
+        var silver = new CustomerRecord.DebtMaterial(9L, "银片", "M2", "", null, "METAL", "PIECE", new java.math.BigDecimal("2.10"), 2L);
+        when(mapper.debtBalances(7L, List.of(9L))).thenReturn(List.of(gold, silver));
+        assertEquals(new CustomerRecord.DebtBalance(9L, "14.60", "2", List.of(gold, silver)), service.list(query).getFirst().getDebtBalance());
+    }
     @Test void foreignDetailsAndEditsAreRejected() {
         var foreign=existing(9,8);when(mapper.detail(9L)).thenReturn(foreign);doThrow(new ServiceException("无权访问",403)).when(scope).check(8L);
         assertThrows(ServiceException.class,()->service.detail(9L));assertThrows(ServiceException.class,()->service.edit(foreign));verify(mapper,never()).update(any());

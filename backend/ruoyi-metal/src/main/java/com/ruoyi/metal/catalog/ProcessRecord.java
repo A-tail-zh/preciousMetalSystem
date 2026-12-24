@@ -16,7 +16,6 @@ public class ProcessRecord extends FactoryCatalogRecord {
     private String name;
     @Size(max = 2000)
     private String description;
-    @NotNull
     @Min(1)
     private Integer processType;
     private String processTypeName;

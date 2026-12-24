@@ -73,7 +73,7 @@ for(const kind of ['product','material'] as const){
  test(kind+' selects a new metal in the same draft',async({page})=>{
   const f=await setup(page,kind,null);await f.open()
   await f.parent().getByLabel(kind==='product'?'产品编号':'物料编码',{exact:true}).fill('SAME-DRAFT')
-  await f.parent().getByRole('combobox',{name:kind==='product'?/产品类型$/:/物料类型名称$/}).press('ArrowDown');await page.getByRole('option',{name:kind==='product'?'环':'粉料',exact:true}).click()
+  await f.parent().getByRole('combobox',{name:kind==='product'?/产品类型$/:/材料形态$/}).press('ArrowDown');await page.getByRole('option',{name:kind==='product'?'环形靶材/环':'粉状',exact:true}).click()
   await f.addMetal()
   await page.evaluate(async()=>{let vm=(document.querySelector('.master-page') as any)?.__vueParentComponent;while(vm&&vm.type?.__name!=='MasterDataPage')vm=vm.parent;if(!vm)throw Error('MasterDataPage is not mounted');await vm.setupState.probeEditor({isCurrent:()=>true,quiet:true})})
   await expect(f.parent().getByRole('button',{name:'确定',exact:true})).toBeEnabled()

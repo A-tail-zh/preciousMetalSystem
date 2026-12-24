@@ -19,11 +19,11 @@ class ProductWeightTest {
         return new ProductService(mock(ProductMapper.class),FactoryCatalogTestFixtures.scope(),FactoryCatalogTestFixtures.productTypes(mock(JdbcTemplate.class)),rules,mock(StorageConfigurationService.class));
     }
     private ProductRecord product() {
-        var row=new ProductRecord();row.setFactoryId(7L);row.setCategory("铱环");row.setProductType("环");row.setMetalTypeId(1L);row.setCalculationVersion(2);
-        row.setDimensions(Map.of("outerDiameter","0.3","innerDiameter","0.1","thickness","0.5"));
-        row.setWeight(new BigDecimal("999"));return row;
+        var row=new ProductRecord();row.setFactoryId(7L);row.setCategory("铱环形靶材/环");row.setProductType("环形靶材/环");row.setMetalTypeId(1L);row.setCalculationVersion(2);
+        row.setDimensions(Map.of("wallThickness","0.1","innerDiameter","0.1","thickness","0.5"));
+        return row;
     }
-    @Test void usesRoundedVolumeAndOverridesCallerWeight() {
+    @Test void usesRoundedVolumeWhenCallerDoesNotEnterWeight() {
         var row=product();service("22.65").prepare(row,null);
         assertEquals(new BigDecimal("0.03"),row.getVolume());
         assertEquals(new BigDecimal("0.68"),row.getWeight());
@@ -32,24 +32,26 @@ class ProductWeightTest {
         var row=product();service("21.45").prepare(row,null);
         assertEquals(new BigDecimal("0.64"),row.getWeight());
     }
-    @Test void missingDensityLeavesWeightEmpty() {
-        var row=product();service(null).prepare(row,null);assertNull(row.getWeight());
+    @Test void missingDensityAndMissingManualWeightRequireAWeight() {
+        var row=product();assertThrows(com.ruoyi.common.exception.ServiceException.class,()->service(null).prepare(row,null));
     }
-    @Test void curvedBottomNowHasFormula() {
-        var row=product();row.setCategory(null);row.setProductType("弧底");row.setDimensions(ProductGeometryTest.FLAT);
-        service("22.65").prepare(row,null);assertEquals(new BigDecimal("21.83"),row.getVolume());
+    @Test void savesExplicitUnitWeightEvenWithoutConfiguredDensity() {
+        var row=product();row.setWeight(new BigDecimal("999.00"));
+        service(null).prepare(row,null);
+        assertEquals(new BigDecimal("999.00"),row.getWeight());
     }
-    @Test void editingUsesExistingVolumeWithoutRewritingHistoricalRecord() {
-        var old=product();old.setDimensions(ProductGeometry.normalize("环",old.getDimensions()));old.setVolume(new BigDecimal("0.034567"));
-        var row=product();service("22.65").prepare(row,old);
-        assertEquals(old.getVolume(),row.getVolume());
-        assertEquals(new BigDecimal("0.68"),row.getWeight());
-        assertEquals(new BigDecimal("999"),old.getWeight());
+    @Test void savesEditedWeightAndRecalculatesWhenDimensionsChangeAndOverrideIsCleared() {
+        var old=product();service("22.65").prepare(old,null);
+        var edited=product();edited.setWeight(new BigDecimal("1.50"));service("22.65").prepare(edited,old);
+        assertEquals(new BigDecimal("1.50"),edited.getWeight());
+        var resized=product();resized.setDimensions(Map.of("wallThickness","0.2","innerDiameter","0.1","thickness","0.5"));
+        service("22.65").prepare(resized,edited);
+        assertEquals(new BigDecimal("2.04"),resized.getWeight());
     }
     @Test void calculatedWeightCannotOverflowStorage() {
         assertThrows(RuntimeException.class,()->service("99999999999999").prepare(productWithLargeVolume(),null));
     }
     private ProductRecord productWithLargeVolume() {
-        var row=product();row.setDimensions(Map.of("outerDiameter","3","innerDiameter","1","thickness","1"));return row;
+        var row=product();row.setDimensions(Map.of("wallThickness","1","innerDiameter","1","thickness","1"));return row;
     }
 }

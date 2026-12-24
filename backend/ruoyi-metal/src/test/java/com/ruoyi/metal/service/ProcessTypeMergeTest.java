@@ -11,7 +11,7 @@ import static org.mockito.ArgumentMatchers.*;
 
 class ProcessTypeMergeTest {
  @Test void reservedNamesCannotBeCreatedAsCustomTypes(){
-  for(String name:List.of("酸洗"," 融定 "))assertThrows(ServiceException.class,()->ProcessTypeService.validName(name));
+  for(String name:List.of("酸洗"," 熔锭 "))assertThrows(ServiceException.class,()->ProcessTypeService.validName(name));
   assertEquals("精酸洗",ProcessTypeService.validName("精酸洗"));
  }
  @Test void typeManagementProcessApiIsRejected(){

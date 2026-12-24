@@ -23,13 +23,17 @@
    AND JSON_UNQUOTE(JSON_EXTRACT(fl.line_json,'$.referenceId'))=CAST(r.material_id AS CHAR)
    AND JSON_UNQUOTE(JSON_EXTRACT(fl.line_json,'$.category'))='RAW')) classification_locked,
 r.create_by,COALESCE((SELECT CASE WHEN u.user_id=1 THEN '管理员' ELSE NULLIF(TRIM(u.nick_name),'') END FROM sys_user u WHERE u.user_name COLLATE utf8mb4_unicode_ci=r.create_by LIMIT 1),'人员资料不可用') creator_name,r.create_time,r.update_by,r.update_time,r.version</sql>
-<select id="list" resultMap="Record">SELECT <include refid="columns"/> FROM metal_material r WHERE r.del_flag='0' AND r.factory_id IS NOT NULL <if test="factoryId != null">AND r.factory_id=#{factoryId}</if> ORDER BY r.material_id ASC</select>
-<select id="listFiltered" resultMap="Record">SELECT <include refid="columns"/> FROM metal_material r WHERE r.del_flag='0' AND r.factory_id IS NOT NULL <if test="factoryId != null">AND r.factory_id=#{factoryId}</if> <if test="q.code != null">AND r.material_code LIKE #{q.codePattern} ESCAPE '!'</if>
+<sql id="materialScope">FROM metal_material r WHERE r.del_flag='0' AND r.factory_id IS NOT NULL <if test="factoryId != null">AND r.factory_id=#{factoryId}</if></sql>
+<sql id="filteredMaterials"><include refid="materialScope"/> <if test="q.code != null">AND r.material_code LIKE #{q.codePattern} ESCAPE '!'</if>
 <if test="q.metalTypeId != null">AND r.metal_type_id=#{q.metalTypeId}</if>
 <if test="q.name != null">AND r.material_name LIKE #{q.namePattern} ESCAPE '!'</if>
 <if test="q.materialForm != null">AND r.material_form=#{q.materialForm}</if>
 <if test="q.specification != null">AND r.specification LIKE #{q.specificationPattern} ESCAPE '!'</if>
-<if test="q.startTime != null">AND r.create_time &gt;=#{q.startTime}</if><if test="q.endExclusive != null">AND r.create_time &lt;#{q.endExclusive}</if> <if test="q.factoryId != null">AND r.factory_id=#{q.factoryId}</if> ORDER BY r.material_id ASC</select>
+<if test="q.startTime != null">AND r.create_time &gt;=#{q.startTime}</if><if test="q.endExclusive != null">AND r.create_time &lt;#{q.endExclusive}</if> <if test="q.factoryId != null">AND r.factory_id=#{q.factoryId}</if></sql>
+<select id="list" resultMap="Record">SELECT <include refid="columns"/> <include refid="materialScope"/> ORDER BY r.material_id ASC</select>
+<select id="listFiltered" resultMap="Record">SELECT <include refid="columns"/> <include refid="filteredMaterials"/> ORDER BY r.material_id ASC</select>
+<!-- PageHelper uses this count for pagination. Reference checks belong to the returned rows. -->
+<select id="listFiltered_COUNT" resultType="long">SELECT COUNT(*) <include refid="filteredMaterials"/></select>
 <select id="detail" resultMap="Record">SELECT <include refid="columns"/> FROM metal_material r WHERE r.del_flag='0' AND r.material_id=#{id}</select>
 <select id="lock" resultMap="Record">SELECT <include refid="columns"/> FROM metal_material r WHERE r.del_flag='0' AND r.material_id=#{id} FOR UPDATE</select>
 <!-- Retain a nonblank legacy value for the existing database constraint; it is no longer a category. -->

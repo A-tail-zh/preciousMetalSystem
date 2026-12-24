@@ -12,11 +12,11 @@ import static org.mockito.ArgumentMatchers.*;
 
 class SharedVolumeRuleTest {
  @Test void sameFactoryMetalsReadTheSamePi(){
-  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("piValue","3.20","curvedBottomFactor","1.03","version",4));
+  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(java.util.List.of(Map.of("piValue","3.20","curvedBottomFactor","1.03","version",4)));
   var service=new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope());assertEquals(new BigDecimal("3.20"),service.pi(1L));assertEquals(service.pi(1L),service.pi(9L));
  }
  @Test void legacyPiSavePreservesExistingCurvedFactor(){
-  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.17")));
+  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(java.util.List.of(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.17"))));
   try(var security=mockStatic(SecurityUtils.class)){
    security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);security.when(SecurityUtils::getUsername).thenReturn("tester");
    new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope()).updateVolumeRule(new VolumeRule(new BigDecimal("3.145"),3));
@@ -24,7 +24,7 @@ class SharedVolumeRuleTest {
   }
  }
  @Test void staleVersionAndInvalidRoundedPiNeverWrite(){
-  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.17")));
+  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(java.util.List.of(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.17"))));
   try(var security=mockStatic(SecurityUtils.class)){
    security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);var service=new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope());
    assertTrue(assertThrows(RuntimeException.class,()->service.updateVolumeRule(new VolumeRule(new BigDecimal("3.14"),2))).getMessage().contains("已被修改"));
@@ -40,7 +40,7 @@ class SharedVolumeRuleTest {
   }
  }
  @Test void piAndCurvedFactorRoundAndSaveAtomically(){
-  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.03")));
+  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(java.util.List.of(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.03"))));
   try(var security=mockStatic(SecurityUtils.class)){
    security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);security.when(SecurityUtils::getUsername).thenReturn("tester");
    new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope()).updateVolumeRule(new VolumeRule(new BigDecimal("3.145"),3,new BigDecimal("1.035")));
@@ -48,7 +48,7 @@ class SharedVolumeRuleTest {
   }
  }
  @Test void invalidCurvedFactorCannotWriteEitherParameter(){
-  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForMap(anyString(),any(Object[].class))).thenReturn(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.03")));
+  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(java.util.List.of(Map.of("version",3,"curved_bottom_factor",new BigDecimal("1.03"))));
   try(var security=mockStatic(SecurityUtils.class)){
    security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);
    for(String value:new String[]{"0","-0.004","0.004","-1","99999999999999.995"})assertThrows(RuntimeException.class,()->new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope()).updateVolumeRule(new VolumeRule(new BigDecimal("3.14"),3,new BigDecimal(value))));
@@ -63,7 +63,7 @@ class SharedVolumeRuleTest {
   }
  }
  @Test void missingFactoryParametersReturnActionableErrorWithoutWriting(){
-  var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForMap(anyString(),any(Object[].class))).thenThrow(new org.springframework.dao.EmptyResultDataAccessException(1));
+  var jdbc=mock(JdbcTemplate.class);
   var error=assertThrows(com.ruoyi.common.exception.ServiceException.class,()->new QuoteRuleService(jdbc,FactoryCatalogTestFixtures.scope()).volumeRule(7L));assertEquals(503,error.getCode());assertTrue(error.getMessage().contains("体积计算参数缺失"));verify(jdbc,never()).update(anyString(),any(Object[].class));
  }
 }

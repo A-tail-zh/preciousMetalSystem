@@ -3,7 +3,7 @@
   <el-form class="business-filter-form" @submit.prevent="apply">
    <el-form-item v-for="field in fields" :key="field.key" class="filter-field">
     <el-autocomplete v-if="!field.options&&!field.remote" v-model="draft[field.key]" clearable :disabled="needsFactory" :aria-label="field.label" :placeholder="field.label" :fetch-suggestions="(keyword:string,callback:SuggestionCallback)=>{void suggest(field,keyword,callback)}" :trigger-on-focus="false" :debounce="300" @keydown.enter.capture="textEnter($event)"/>
-    <el-select v-else v-model="draft[field.key]" clearable filterable :aria-label="field.label" :remote="!!field.remote" :remote-method="(keyword:string)=>search(field,keyword)" :loading="busy[field.key]" :disabled="field.disabled||(needsFactory&&field.key!=='factoryId')" no-data-text="无数据" :placeholder="field.label" @visible-change="v=>v&&(field.key==='processType'?emit('refresh-process-types'):field.key==='metalTypeId'?loadMetals():field.remote&&search(field,keywords[field.key]??''))" @change="field.key==='factoryId'&&factoryChanged()">
+    <el-select v-else v-model="draft[field.key]" clearable filterable :aria-label="field.label" :remote="!!field.remote" :remote-method="(keyword:string)=>search(field,keyword)" :loading="busy[field.key]" :disabled="field.disabled||(needsFactory&&field.key!=='factoryId')" no-data-text="无数据" :placeholder="field.label" @visible-change="v=>v&&(field.key==='metalTypeId'?loadMetals():field.remote&&search(field,keywords[field.key]??''))" @change="field.key==='factoryId'&&factoryChanged()">
      <el-option v-for="option in field.options??choices[field.key]??[]" :key="option.id" :label="option.name" :value="option.id"/>
      <template v-if="more[field.key]" #footer><el-button link type="primary" @click="search(field,keywords[field.key]??'',true)">加载更多</el-button></template>
     </el-select>
@@ -27,8 +27,8 @@ import {productDimensions,productTypes} from '@/views/metal/master-config'
 import {orderTypeNames} from '@/api/metal/warehouse'
 type SuggestionCallback=(rows:{value:string}[])=>void
 type Option={id:string;name:string};type Field={key:string;label:string;remote?:string;options?:Option[];disabled?:boolean}
-const props=defineProps<{kind:string;allowExport?:boolean;exporting?:boolean;orderKind?:string;processTypeOptions?:Option[]}>()
-const emit=defineEmits<{apply:[Record<string,string>];export:[Record<string,string>];factory:[string];'refresh-process-types':[]}>()
+const props=defineProps<{kind:string;allowExport?:boolean;exporting?:boolean;orderKind?:string}>()
+const emit=defineEmits<{apply:[Record<string,string>];export:[Record<string,string>];factory:[string]}>()
 const factoryScoped=computed(()=>['factory','product','line','material','process','customer'].includes(props.kind))
 const needsFactory=computed(()=>factoryScoped.value&&!(props.kind==='factory'&&permission.isAdmin.value)&&!draft.factoryId)
 const metalOptions=ref<Option[]>([])
@@ -64,7 +64,7 @@ const fields=computed<Field[]>(()=>{
  case 'factory':return [text('name','工厂名称'),text('address','详细地址')]
  case 'product':return [...(permission.isAdmin.value?[remote('factoryId','所属工厂','factories')]:[]),text('code','产品编号'),text('name','产品名称'),{key:'metalTypeId',label:'金属类型',options:metalOptions.value},select('productType','产品类型',productTypes)]
  case 'material':return [...(permission.isAdmin.value?[remote('factoryId','所属工厂','factories')]:[]),text('code','物料编码'),text('name','物料名称'),{key:'materialForm',label:'材料形态',options:[{id:'POWDER',name:'粉状'},{id:'UNTREATED',name:'未处理料'},{id:'METAL',name:'金属料'}]},text('specification','规格型号'),{key:'metalTypeId',label:'金属类型',options:metalOptions.value}]
- case 'process':return [...(permission.isAdmin.value?[remote('factoryId','所属工厂','factories')]:[]),text('name','工序名称'),{key:'processType',label:'工序类型',options:props.processTypeOptions??[]}]
+ case 'process':return [...(permission.isAdmin.value?[remote('factoryId','所属工厂','factories')]:[]),text('name','工序名称')]
  case 'line':return [...(permission.isAdmin.value?[remote('factoryId','所属工厂','factories')]:[]),text('code','产线编号'),text('name','产线名称'),remote('productId','关联产品','products')]
  case 'staff':return [remote('roleId','角色','roles'),remote('factoryId','所属工厂','factories')]
  case 'role':return [text('name','角色名称'),remote('factoryId','所属工厂','factories')]
@@ -84,7 +84,7 @@ watch(()=>draft.factoryId,()=>cancelSuggestions())
 onBeforeUnmount(()=>{disposed=true;metalEpoch++;factoryEpoch++;cancelSuggestions()})
 function values(){const result=Object.fromEntries(Object.entries(draft).filter(([,v])=>v!=null&&String(v).trim()!=='').map(([k,v])=>[k,String(v).trim()]));if(range.value?.length===2){result.startDate=range.value[0];result.endDate=range.value[1]}return result}
 const canonical=(v:Record<string,string>)=>JSON.stringify(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)))
-function apply(){if(needsFactory.value)return;if(props.kind==='process'&&draft.processType&&!props.processTypeOptions?.some(o=>String(o.id)===draft.processType)){ElMessage.warning('请选择当前工厂有效的工序类型');return;}const next=values();if(props.kind==='product'&&next.productType&&!productTypes.includes(next.productType)){ElMessage.warning('请选择有效的产品类型');return;}for(const field of fields.value){const value=next[field.key],max=['orderNo','workOrderNo'].includes(field.key)?64:500;if(value&&value.length>max){ElMessage.warning(field.label+'最多'+max+'个字符');return}}if(next.startDate&&next.endDate&&next.startDate>next.endDate){ElMessage.warning('开始日期不能晚于结束日期');return}applied.value={...next};emit('apply',{...next})}
+function apply(){if(needsFactory.value)return;const next=values();if(props.kind==='product'&&next.productType&&!productTypes.includes(next.productType)){ElMessage.warning('请选择有效的产品类型');return;}for(const field of fields.value){const value=next[field.key],max=['orderNo','workOrderNo'].includes(field.key)?64:500;if(value&&value.length>max){ElMessage.warning(field.label+'最多'+max+'个字符');return}}if(next.startDate&&next.endDate&&next.startDate>next.endDate){ElMessage.warning('开始日期不能晚于结束日期');return}applied.value={...next};emit('apply',{...next})}
 function reset(){const own=!permission.isAdmin.value?draft.factoryId:undefined;Object.keys(draft).forEach(k=>delete draft[k]);if(own)draft.factoryId=own;range.value=[];factoryChanged();applied.value=values();emit('apply',{...applied.value})}
 function exportCurrent(){if(canonical(values())!==canonical(applied.value)){ElMessage.warning('筛选条件已修改，请先点击查询');return}emit('export',{...applied.value})}
 function factoryChanged(){if(factoryScoped.value){for(const key of Object.keys(draft))if(key!=='factoryId')delete draft[key];range.value=[];cancelSuggestions()}emit('factory',draft.factoryId??'');if(props.kind==='product')delete draft.productType;metalEpoch++;metalOptions.value=[];delete draft.metalTypeId;delete draft.processType;delete draft.productId;void loadMetals();for(const field of fields.value.filter(f=>['roles','warehouses','people','products'].includes(f.remote??''))){delete draft[field.key];choices[field.key]=[];more[field.key]=false;epochs[field.key]=(epochs[field.key]??0)+1}if(factoryScoped.value){applied.value=values();emit('apply',{...applied.value})}}

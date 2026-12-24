@@ -24,6 +24,7 @@ public final class WorkOrderReferences {
      */
     public static void lineMove(JdbcTemplate jdbc, Long id) {
         deny(jdbc, "SELECT work_order_id FROM metal_work_order WHERE production_line_id=? AND del_flag='0' FOR UPDATE", id, "产线被工单引用，不能解除或变更工厂");
+        requireUnusedProductionLine(jdbc, id, "不能解除或变更工厂");
     }
 
     /**
@@ -32,9 +33,15 @@ public final class WorkOrderReferences {
      */
     public static void lineDelete(JdbcTemplate jdbc, Long id) {
         deny(jdbc, "SELECT work_order_id FROM metal_work_order WHERE production_line_id=? AND del_flag='0' FOR UPDATE", id, "产线被工单引用，不能删除");
+        requireUnusedProductionLine(jdbc, id, "不能删除");
+    }
+
+    private static void requireUnusedProductionLine(JdbcTemplate jdbc, Long id, String reason) {
         var active = jdbc.queryForList("SELECT order_no FROM metal_production_order WHERE production_line_id=? AND deleted=0 LIMIT 1 FOR UPDATE", id);
+        if (active.isEmpty())
+            active = jdbc.queryForList("SELECT o.order_no FROM metal_production_order_item i JOIN metal_production_order o ON o.id=i.order_id WHERE i.production_line_id=? AND o.deleted=0 LIMIT 1 FOR UPDATE", id);
         if (!active.isEmpty())
-            throw new ServiceException("产线已被生产工单引用，不能删除：" + active.get(0).get("order_no"), 409);
+            throw new ServiceException("产线已被生产工单引用，" + reason + "：" + active.get(0).get("order_no"), 409);
     }
 
     /**

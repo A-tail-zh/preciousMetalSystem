@@ -13,6 +13,10 @@ class ProductionRoutePolicyTest {
   invalid(step("NORMAL","SEMI"),step("NORMAL","RAW"),step("NORMAL","PRODUCT"));
   invalid(step("NORMAL","PRODUCT"),step("NORMAL","PRODUCT"));invalid(step("NORMAL","SEMI"));
  }
+ @Test void ordinaryFinalProductCanUseWeightOrPieces(){
+  var finalStep=new HashMap<>(step("NORMAL","PRODUCT"));
+  for(String mode:List.of("WEIGHT","PIECE")){finalStep.put("measurementMode",mode);valid(finalStep);}
+ }
  @Test void specialStagesKeepTheirOwnRules(){
   valid(step("ACID_WASH","RAW"),step("SMELTING","SEMI"),step("NORMAL","PRODUCT"));
   valid(step("ACID_WASH","RAW"),step("NORMAL","PRODUCT"));

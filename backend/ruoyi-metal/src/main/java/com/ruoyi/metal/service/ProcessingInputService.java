@@ -47,7 +47,7 @@ final class ProcessingInputService {
   RawOriginService.requireMetal(stock,metal);
   String role=Objects.toString(target.get("process_role"),"");
   if("RAW".equals(stock.get("category"))){
-   if("POST_PROCESS".equals(role))throw new ServiceException("融定后工序必须领用合格半成品，原料不能绕过融定");
+   if("POST_PROCESS".equals(role))throw new ServiceException("熔锭后工序必须领用合格半成品，原料不能绕过熔锭");
    if("SMELTING".equals(role))RawOriginService.requireSmelting(stock,metal,RawOriginService.iridium(jdbc,metal,SemiFlowService.num(stock.get("factory_id"))));
    else if("UNVERIFIED".equals(stock.get("washing_status")))throw new ServiceException("旧库存来源尚未核对，请先完成来源核对");
    Map<String,Object> source=null;
@@ -55,7 +55,7 @@ final class ProcessingInputService {
    if(ProcessingPolicy.currentExecution(target))rawRoute(jdbc,stock,source,target);
    var item=jdbc.queryForMap("SELECT material_id FROM metal_work_order_item WHERE item_id=?",target.get("item_id"));
    if(item.get("material_id")!=null&&!RawPlanService.internalInput(jdbc,SemiFlowService.num(stock.get("inventory_id")),SemiFlowService.num(target.get("item_id")))&&!Objects.equals(String.valueOf(item.get("material_id")),String.valueOf(stock.get("reference_id"))))throw new ServiceException("外部投入须使用原料任务登记的待处理物料编码");
-  }else if("SEMI".equals(stock.get("category"))){if(!"POST_PROCESS".equals(role))throw new ServiceException("前处理及融定工序应领用原料，不能用半成品替代");if(MeasurementPolicy.current(jdbc,target)&&!MeasurementPolicy.configurable(jdbc,target)&&SemiMeasurementRules.weight(stock))throw new ServiceException("当前工单后加工按件管理，请选择按件计量的合规坯件库存；参考件数不能作为有效件数");RawOriginService.requirePostProcess(stock);}
+  }else if("SEMI".equals(stock.get("category"))){if(!"POST_PROCESS".equals(role))throw new ServiceException("前处理及熔锭工序应领用原料，不能用半成品替代");if(MeasurementPolicy.current(jdbc,target)&&!MeasurementPolicy.configurable(jdbc,target)&&SemiMeasurementRules.weight(stock))throw new ServiceException("当前工单后加工按件管理，请选择按件计量的合规坯件库存；参考件数不能作为有效件数");RawOriginService.requirePostProcess(stock);}
   else throw new ServiceException("生产只接受原料或合格半成品");
  }
  private static void rawRoute(JdbcTemplate jdbc,Map<String,Object> stock,Map<String,Object> source,Map<String,Object> target){

@@ -1,8 +1,10 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.math.*;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 import java.sql.Statement;
 import java.util.*;
 import com.alibaba.fastjson2.JSON;
@@ -23,16 +25,16 @@ public class StorageLedgerService {
     @org.springframework.beans.factory.annotation.Autowired
     public StorageLedgerService(JdbcTemplate jdbc,FactoryScope scope,StorageReservationService reservations){this.jdbc=jdbc;this.scope=scope;this.reservations=reservations;this.slices=new StorageBatchSliceService(jdbc,scope,reservations);}
     static ServiceException fail(String s){return new ServiceException(s,409);}
-    static long id(Object x){try{long n=Long.parseLong(String.valueOf(x).trim());if(n<0)throw new IllegalArgumentException();return n;}catch(Exception e){throw fail("标识无效");}}
+    static long id(Object x){String value=text(x).strip();if(!value.matches("0|[1-9][0-9]{0,18}")||value.length()==19&&value.compareTo("9223372036854775807")>0)throw fail("标识无效");return Long.parseLong(value);}
     static String text(Object x){return x==null?"":x.toString();}
     static BigDecimal amount(Object x){String s=text(x).trim();if(!s.matches("\\d{1,18}(\\.\\d{1,2})?"))throw fail("重量须为非负数，最多两位小数");return new BigDecimal(s).setScale(2);}
     static String optionalPurity(Object value){String s=text(value).trim();if(s.isEmpty())return null;if(!s.matches("\\d{1,14}(\\.\\d{1,2})?")||new BigDecimal(s).compareTo(new BigDecimal("100"))>0)throw fail("纯度须为0至100，最多两位小数");return new BigDecimal(s).setScale(2).toPlainString();}
     static BigDecimal signed(Object x){String s=text(x).trim();if(!s.matches("-?\\d{1,18}(\\.\\d{1,2})?"))throw fail("重量调整须为最多两位小数的十进制数");return new BigDecimal(s).setScale(2);}
     static BigDecimal dec(Object x){return x==null?BigDecimal.ZERO.setScale(2):new BigDecimal(x.toString()).setScale(2);}
-    static long qty(Object x){try{long n=Long.parseLong(text(x));if(n<0||n>2147483647L)throw new IllegalArgumentException();return n;}catch(Exception e){throw fail("件数须为有效非负整数");}}
+    static long qty(Object x){String value=text(x);if(!value.matches("0|[1-9][0-9]{0,9}")||value.length()==10&&value.compareTo("2147483647")>0)throw fail("件数须为有效非负整数");return Long.parseLong(value);}
     static long count(Map<String,Object> input,String key,boolean piece){long n=!piece&&text(input.get(key)).isBlank()?0:qty(input.getOrDefault(key,0));if(!piece&&n!=0)throw fail("按重量库存不接受有效件数");return n;}
     static boolean piece(Map<String,Object> stock){return "PIECE".equals(stock.get("measurement_mode"));}
-    static String hash(Object value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.toJSONString(canonical(value)).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
+    static String hash(Object value){return DigestUtils.sha256Hex(JSON.toJSONString(canonical(value)).getBytes(StandardCharsets.UTF_8));}
     static String identityKey(Map<String,Object> identity){var key=new TreeMap<String,Object>();for(String field:List.of("category","materialId","productId","metalTypeId","specification","purity","form","completedProcessIds","measurementMode","unit"))key.put(field,identity.get(field));return hash(key);}
     static Object canonical(Object value){if(value instanceof Map<?,?> m){var out=new TreeMap<String,Object>();m.forEach((k,v)->out.put(k.toString(),canonical(v)));return out;}if(value instanceof List<?> list)return list.stream().map(StorageLedgerService::canonical).toList();return value;}
     @SuppressWarnings("unchecked") static Map<String,Object> map(Object value){if(!(value instanceof Map<?,?>))throw fail("业务明细无效");return (Map<String,Object>)value;}
@@ -136,7 +138,7 @@ public class StorageLedgerService {
         physical(event.id(),factory,stockId,sentTotal.negate(),-sentQ,"ISSUE");reconcile(factory,stockId);
         var result=new LinkedHashMap<String,Object>(Map.of("stockId",Long.toString(stockId),"sentWeight",sentTotal.toPlainString(),"receivedWeight",receivedTotal.toPlainString(),"sentQuantity",sentQ,"receivedQuantity",receivedQ,"debtIds",debtIds));
         var sourceIdentity=JSON.parseObject(text(stock.get("identity_snapshot")));
-        if(sourceIdentity.get("sourceExecutionId")!=null){var material=new ProductionBatchMaterialService(jdbc);var composition=material.enabled()?material.issueComposition(factory,event.id(),receivedTotal):null;if(composition==null)composition=new ProductionSourceBalances(jdbc).snapshotIssue(stockId,event.id(),sentTotal,receivedTotal);result.put("sourceCustomerWeight",composition.get(0).toPlainString());result.put("sourceFactoryWeight",composition.get(1).toPlainString());}
+        if(sourceIdentity.get("sourceExecutionId")!=null){var composition=new ProductionBatchMaterialService(jdbc).issueComposition(factory,event.id(),receivedTotal);result.put("sourceCustomerWeight",composition.get(0).toPlainString());result.put("sourceFactoryWeight",composition.get(1).toPlainString());}
         return done(event,result);
     }
     public Map<String,Object> postDispatch(long factory,long document,long line,Map<String,Object> input){
@@ -168,7 +170,7 @@ public class StorageLedgerService {
         if(input.get("stockSliceId")!=null&&id(input.get("stockSliceId"))!=id(sourceSlice.get("id")))throw fail("退料份额与原领料来源不符");
         Long residualBatch=null;long targetSlice;
         if(sourceSlice.get("batch_id")!=null&&Set.of("SPLIT","MERGED").contains(text(one("SELECT lifecycle FROM metal_production_batch WHERE factory_id=? AND id=? FOR UPDATE",factory,id(sourceSlice.get("batch_id"))).get("lifecycle")))){
-            var material=new ProductionBatchMaterialService(jdbc);if(!material.enabled())throw fail("来源已退出，须先升级生产余料承接模型");residualBatch=material.createReturnResidual(factory,event.id(),id(sourceSlice.get("batch_id")),stockId,targetStock,returned,quantity);targetSlice=slices.createForReceipt(event.id(),factory,targetStock,residualBatch);
+            var material=new ProductionBatchMaterialService(jdbc);residualBatch=material.createReturnResidual(factory,event.id(),id(sourceSlice.get("batch_id")),stockId,targetStock,returned,quantity);targetSlice=slices.createForReceipt(event.id(),factory,targetStock,residualBatch);
         }else{
             slices.resolve(factory,stockId,Map.of("stockSliceId",sourceSlice.get("id")),false);
             if(targetStock==stockId){targetSlice=id(sourceSlice.get("id"));slices.bind(event.id(),factory,targetStock,targetSlice);}
@@ -196,7 +198,17 @@ public class StorageLedgerService {
         reconcile(factory,stockId);return done(event,Map.of("stockId",Long.toString(stockId),"weight",total.toPlainString(),"quantity",totalQ));
     }
     public Map<String,Object> postAdjustment(long factory,long document,long line,Map<String,Object> input){
-        lock(factory);Event event=event(factory,document,line,"ADJUSTMENT",input);if(event.replay()!=null)return event.replay();long stockId=id(input.get("stockId")),owner=id(input.get("ownerId"));var stock=stock(factory,stockId);BigDecimal delta=signed(input.get("deltaWeight"));long quantity;try{quantity=text(input.get("deltaQuantity")).isBlank()?0:Long.parseLong(text(input.get("deltaQuantity")));if(quantity < -2147483647L || quantity > 2147483647L)throw new IllegalArgumentException();}catch(Exception e){throw fail("调整件数无效");}if(!piece(stock)&&quantity!=0)throw fail("按重量材料不能调整有效件数");if(delta.signum()==0&&quantity==0)throw fail("调整量不能全为零");if(text(input.get("reason")).isBlank())throw fail("请填写调整原因");bindSlice(event.id(),factory,stockId,input);ownership(event.id(),factory,stockId,owner,delta,quantity,"ADJUSTMENT");physical(event.id(),factory,stockId,delta,quantity,"ADJUSTMENT");reconcile(factory,stockId);return done(event,Map.of("stockId",Long.toString(stockId),"deltaWeight",delta.toPlainString(),"deltaQuantity",quantity));
+        lock(factory);Event event=event(factory,document,line,"ADJUSTMENT",input);if(event.replay()!=null)return event.replay();long stockId=id(input.get("stockId")),owner=id(input.get("ownerId"));var stock=stock(factory,stockId);BigDecimal delta=signed(input.get("deltaWeight"));String quantityText=text(input.get("deltaQuantity"));
+        if (!quantityText.isBlank() && !quantityText.matches("[+-]?[0-9]+")) {
+            throw fail("调整件数无效");
+        }
+        var adjustment = quantityText.isBlank() ? BigDecimal.ZERO : new BigDecimal(quantityText);
+        if (adjustment.abs().compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+            throw fail("调整件数无效");
+        }
+        long quantity = adjustment.longValueExact();
+
+        if(!piece(stock)&&quantity!=0)throw fail("按重量材料不能调整有效件数");if(delta.signum()==0&&quantity==0)throw fail("调整量不能全为零");if(text(input.get("reason")).isBlank())throw fail("请填写调整原因");bindSlice(event.id(),factory,stockId,input);ownership(event.id(),factory,stockId,owner,delta,quantity,"ADJUSTMENT");physical(event.id(),factory,stockId,delta,quantity,"ADJUSTMENT");reconcile(factory,stockId);return done(event,Map.of("stockId",Long.toString(stockId),"deltaWeight",delta.toPlainString(),"deltaQuantity",quantity));
     }
     public void reverseDocument(long factory,long document,long reversalDocument){
         lock(factory);Event reversal=event(factory,reversalDocument,0,"REVERSAL",Map.of("documentId",document));if(reversal.replay()!=null)return;

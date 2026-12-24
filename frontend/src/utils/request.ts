@@ -109,13 +109,13 @@ service.interceptors.response.use((res: any) => {
       return Promise.reject('无效的会话，或者会话已过期，请重新登录。')
     } else if (code === 500) {
       if(!res.config?.quiet)ElMessage({ message: msg, type: 'error' })
-      return Promise.reject(Object.assign(new Error(msg), {fieldErrors:res.data.fieldErrors??[],code}))
+      return Promise.reject(Object.assign(new Error(msg), {fieldErrors:res.data.fieldErrors??[],weightChanges:res.data.weightChanges,code}))
     } else if (code === 601) {
       if(!res.config?.quiet)ElMessage({ message: msg, type: 'warning' })
-      return Promise.reject(Object.assign(new Error(msg), {fieldErrors:res.data.fieldErrors??[],code}))
+      return Promise.reject(Object.assign(new Error(msg), {fieldErrors:res.data.fieldErrors??[],weightChanges:res.data.weightChanges,code}))
     } else if (code !== 200) {
       if(!res.config?.quiet)ElNotification.error({ title: msg })
-      return Promise.reject(Object.assign(new Error(msg), {fieldErrors:res.data.fieldErrors??[],code}))
+      return Promise.reject(Object.assign(new Error(msg), {fieldErrors:res.data.fieldErrors??[],weightChanges:res.data.weightChanges,code}))
     } else {
       if(changesAccess(res.config?.url,res.config?.method))notifyPermissionChange()
       return  Promise.resolve(res.data)

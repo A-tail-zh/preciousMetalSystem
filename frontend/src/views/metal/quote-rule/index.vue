@@ -17,7 +17,7 @@
  <div class="rules-list" v-loading="loading">
   <article v-for="row in configuredRows" :key="row.metalTypeId" class="rule-card" :aria-label="row.metalTypeName+'报价规则'">
    <header><h4>{{row.metalTypeName}}</h4><span>密度（g/cm³） <strong>{{decimalText(row.density)}}</strong></span></header>
-   <dl><div v-for="field in fields.slice(1)" :key="field.key"><dt>{{field.label}}</dt><dd>{{decimalText(row[field.key])}}</dd></div></dl>
+   <dl><div v-for="field in fields.slice(1)" :key="field.key"><dt>{{field.label}}</dt><dd>{{decimalText(row[field.key])}} {{field.unit && row[field.key]!=null ? (row[field.unit]==='PIECE'?'元/件':'元/g') : ''}}</dd></div></dl>
    <footer v-if="canEdit"><el-button class="list-action list-action--edit list-action--row" link type="primary" :disabled="saving||loading||!!deletingId" @click="openRule(row)">编辑</el-button><el-button class="list-action list-action--delete list-action--row" link type="danger" :loading="deletingId===row.metalTypeId" :disabled="saving||loading||!!deletingId" @click="removeRule(row)">删除</el-button></footer>
   </article>
   <p v-if="loadError" role="alert">配置加载失败，<el-button link type="primary" @click="loadMetals">重新加载</el-button></p>
@@ -25,9 +25,10 @@
  </div>
  <el-dialog v-model="ruleVisible" :title="editing?'编辑报价规则':'添加报价规则'" width="min(1150px,94vw)" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" class="quote-rule-dialog" @opened="focusRule">
   <el-form ref="ruleForm" :model="form" :rules="rules" label-width="175px" label-position="left" class="rule-form" :disabled="saving||loading||!canEdit" scroll-to-error>
-   <el-form-item label="金属类型" prop="metalTypeId"><MetalTypeSelect v-model="form.metalTypeId" :factory-id="factoryId" :disabled="saving||loading||!canEdit||editing" :allow-add="!editing" @update:model-value="selectMetal"/></el-form-item>
-   <el-form-item v-for="field in fields" :key="field.key" :label="field.label" :prop="field.key"><BusinessDecimalInput v-model="form[field.key]" inputmode="decimal" :aria-label="field.label"/></el-form-item>
-   <el-form-item class="save-row"><el-button v-if="canEdit" type="primary" :loading="saving" @click="save">保存配置</el-button><el-button :disabled="saving" @click="ruleVisible=false">取消</el-button></el-form-item>
+   <el-form-item label="金属类型" prop="metalTypeId"><MetalTypeSelect v-model="form.metalTypeId" :factory-id="factoryId" :disabled="saving||loading||!canEdit||editing" :allow-add="!editing" @changed="refreshMetalOptions" @update:model-value="selectMetal"/></el-form-item>
+   <el-form-item v-for="field in fields" :key="field.key" :label="field.label" :prop="field.key"><BusinessDecimalInput :readonly="field.key==='density'" :placeholder="field.key==='density'?'请在工厂金属资料中维护密度':undefined" v-model="form[field.key]" inputmode="decimal" :aria-label="field.label"/><el-radio-group v-if="field.unit" v-model="form[field.unit]" :aria-label="field.label+'单位'"><el-radio value="WEIGHT">元/g</el-radio><el-radio value="PIECE">元/件</el-radio></el-radio-group></el-form-item>
+   <el-form-item v-if="priceConflict" class="save-row" role="alert"><span>该金属的报价规则已被修改，请重新加载后再保存。</span><el-button link type="primary" @click="reloadSelectedRule">重新加载当前规则</el-button></el-form-item>
+   <el-form-item class="save-row"><el-button v-if="canEdit" type="primary" :loading="saving" :disabled="priceConflict" @click="save">保存配置</el-button><el-button :disabled="saving" @click="ruleVisible=false">取消</el-button></el-form-item>
   </el-form>
  </el-dialog>
 </section>
@@ -45,8 +46,8 @@ import {fieldRule,decimalError,requiredRule,applyFieldErrors} from '@/utils/inpu
 import {roundDecimal,decimalText} from '@/utils/business-decimal'
 import MetalTypeSelect from '../MetalTypeSelect.vue'
 const user=useUserStore(),permission=useActionPermission(),uncertain=ref(false),factoryId=ref(''),factories=ref<{id:string;name:string}[]>([]),factoryLoading=ref(false),factoryError=ref(false),canEdit=computed(()=>!!factoryId.value&&!uncertain.value&&permission.has('metal:quote-rule:edit'))
-const fields=[{key:'density',label:'密度（g/cm³）',positive:true},{key:'powderPrice',label:'粉料加工单价（元/g）'},{key:'nonPowderPrice',label:'非粉料加工单价（元/g）'},{key:'shortagePrice',label:'欠料加工单价（元/g）'},{key:'lossPrice',label:'理论损失单价（元/g）'}]
-const blank=()=>({metalTypeId:'',density:'',powderPrice:'',nonPowderPrice:'',shortagePrice:'',lossPrice:'',version:0})
+const fields=[{key:'density',label:'密度（g/cm³）',positive:true},{key:'materialPrice',label:'来料定制加工费',unit:'materialFeeUnit'},{key:'shortagePrice',label:'欠料定制加工费',unit:'shortageFeeUnit'},{key:'metalPrice',label:'金属单价（元/g）'}]
+const blank=()=>({metalTypeId:'',density:'',materialPrice:'',shortagePrice:'',metalPrice:'',materialFeeUnit:'WEIGHT',shortageFeeUnit:'WEIGHT',version:0})
 const form=reactive<Record<string,any>>(blank()),rows=ref<Record<string,any>[]>([]),loading=ref(false),saving=ref(false),loadError=ref(false),ruleForm=ref<FormInstance>(),ruleVisible=ref(false),editing=ref(false),deletingId=ref('')
 const volume=reactive({piValue:'',curvedBottomFactor:'',version:0}),piForm=ref<FormInstance>(),piLoading=ref(false),piSaving=ref(false),piError=ref(false)
 const configuredRows=computed(()=>rows.value.filter(r=>r.configured==null?r.density!=null:Number(r.configured)===1))
@@ -56,7 +57,11 @@ let epoch=0,metalRequest=0,piRequest=0,factoryRequest=0,disposed=false,ruleIdent
 const identity=()=>JSON.stringify([user.sessionReady,user.token,String(user.id),[...user.permissions].sort(),factoryId.value])
 const sessionCurrent=()=>!disposed&&user.sessionReady&&!!user.token&&user.token===getToken()
 const editable=()=>sessionCurrent()&&permission.has('metal:quote-rule:edit')&&!!factoryId.value&&!uncertain.value
-function selectMetal(){const id=form.metalTypeId,row=rows.value.find(r=>String(r.metalTypeId)===String(id));Object.assign(form,blank(),row??{},{metalTypeId:id});for(const f of fields)form[f.key]=row?.[f.key]??'';ruleForm.value?.clearValidate()}
+const priceConflict=ref(false)
+const priceKeys=['materialPrice','shortagePrice','metalPrice','materialFeeUnit','shortageFeeUnit','configured']
+const priceSnapshot=(row?:Record<string,any>)=>JSON.stringify(priceKeys.map(key=>key==='configured'?Number(row?.configured??0):row?.[key]??null))
+let originalPrices=priceSnapshot()
+function selectMetal(){const id=form.metalTypeId,row=rows.value.find(r=>String(r.metalTypeId)===String(id));priceConflict.value=false;originalPrices=priceSnapshot(row);Object.assign(form,blank(),row??{},{metalTypeId:id});for(const f of fields)form[f.key]=row?.[f.key]??'';form.materialFeeUnit??='WEIGHT';form.shortageFeeUnit??='WEIGHT';ruleForm.value?.clearValidate()}
 function openRule(row?:Record<string,any>){
  if(saving.value||loading.value||deletingId.value||!editable())return
  ruleIdentity=identity();editing.value=!!row;Object.assign(form,blank());form.metalTypeId=row?.metalTypeId??'';selectMetal();ruleVisible.value=true
@@ -73,9 +78,22 @@ async function removeRule(row:Record<string,any>){
   ElMessage.success('报价规则已删除');await loadMetals()
  }catch(e:any){if(current())uncertain.value=!!e?.isAxiosError&&(!e.response||e.response.status>=500)}finally{if(session===epoch)deletingId.value=''}
 }
+async function refreshMetalOptions(){
+ await loadMetals()
+ const row=rows.value.find(r=>r.metalTypeId===form.metalTypeId)
+ if(!ruleVisible.value||loadError.value||!row)return
+ if(priceSnapshot(row)!==originalPrices){priceConflict.value=true;return}
+ form.version=row.version
+ form.density=row.density
+}
+async function reloadSelectedRule(){
+ const id=form.metalTypeId
+ await loadMetals()
+ if(ruleVisible.value && id===form.metalTypeId && !loadError.value)selectMetal()
+}
 async function loadMetals(){if(!factoryId.value||!sessionCurrent())return;const session=epoch,account=identity(),ticket=++metalRequest,current=()=>sessionCurrent()&&account===identity()&&session===epoch&&ticket===metalRequest;loading.value=true;loadError.value=false;try{const r:any=await request({url:'/metal/quote-rule/list',params:{factoryId:factoryId.value},isContextCurrent:current});if(!current())return;rows.value=r.data}catch{if(current())loadError.value=true}finally{if(current())loading.value=false}}
 async function loadPi(){if(!factoryId.value||!sessionCurrent())return;const session=epoch,account=identity(),ticket=++piRequest,current=()=>sessionCurrent()&&account===identity()&&session===epoch&&ticket===piRequest;piLoading.value=true;piError.value=false;try{const r:any=await request({url:'/metal/volume-rule',params:{factoryId:factoryId.value},isContextCurrent:current});if(current()){Object.assign(volume,r.data);volumeIdentity=account}}catch{if(current())piError.value=true}finally{if(current())piLoading.value=false}}
-async function save(){if(saving.value||loading.value||!ruleVisible.value||!editable())return;const session=epoch,account=ruleIdentity,current=()=>sessionCurrent()&&account===identity()&&session===epoch&&editable();if(!current()||!await ruleForm.value?.validate().catch(()=>false)||!current())return;const payload={metalTypeId:form.metalTypeId,version:form.version,...Object.fromEntries(fields.map(f=>[f.key,roundDecimal(form[f.key])]))};saving.value=true;try{await request({url:'/metal/quote-rule',method:'put',data:payload,isContextCurrent:current});if(!current())return;ElMessage.success('金属配置已保存');ruleVisible.value=false;await loadMetals()}catch(e:any){if(current()){uncertain.value=!!e?.isAxiosError&&(!e.response||e.response.status>=500);applyFieldErrors(ruleForm.value,e)}}finally{if(!disposed&&session===epoch)saving.value=false}}
+async function save(){if(priceConflict.value||saving.value||loading.value||!ruleVisible.value||!editable())return;const session=epoch,account=ruleIdentity,current=()=>sessionCurrent()&&account===identity()&&session===epoch&&editable();if(!current()||!await ruleForm.value?.validate().catch(()=>false)||!current())return;const payload={metalTypeId:form.metalTypeId,version:form.version,materialFeeUnit:form.materialFeeUnit,shortageFeeUnit:form.shortageFeeUnit,...Object.fromEntries(fields.filter(f=>f.key!=='density').map(f=>[f.key,roundDecimal(form[f.key])]))};saving.value=true;try{await request({url:'/metal/quote-rule',method:'put',data:payload,isContextCurrent:current});if(!current())return;ElMessage.success('金属配置已保存');ruleVisible.value=false;await loadMetals()}catch(e:any){if(current()){uncertain.value=!!e?.isAxiosError&&(!e.response||e.response.status>=500);if(e?.code===409||e?.response?.status===409)await refreshMetalOptions();applyFieldErrors(ruleForm.value,e)}}finally{if(!disposed&&session===epoch)saving.value=false}}
 async function savePi(){if(piSaving.value||piLoading.value||piError.value||!editable())return;const session=epoch,account=volumeIdentity,current=()=>sessionCurrent()&&account===identity()&&session===epoch&&editable();if(!current()||!await piForm.value?.validate().catch(()=>false)||!current())return;piSaving.value=true;try{await request({url:'/metal/volume-rule',method:'put',params:{factoryId:factoryId.value},data:{piValue:roundDecimal(volume.piValue),curvedBottomFactor:roundDecimal(volume.curvedBottomFactor),version:volume.version},isContextCurrent:current});if(!current())return;ElMessage.success('本厂体积参数已保存');await loadPi()}catch(e:any){if(current()){uncertain.value=!!e?.isAxiosError&&(!e.response||e.response.status>=500);applyFieldErrors(piForm.value,e)}}finally{if(!disposed&&session===epoch)piSaving.value=false}}
 function load(){void loadMetals();void loadPi()}
 async function initialize(){

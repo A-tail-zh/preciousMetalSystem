@@ -55,12 +55,6 @@ public class ProductionBatchService {
         batch.put("completedStepIds",inherited);
         batch.put("routeSnapshot",JSON.parseObject(text(one(jdbc,"SELECT CAST(route_snapshot AS CHAR) snapshot FROM metal_production_batch WHERE factory_id=? AND id=?",factory,batchId).get("snapshot"))));
         var records=jdbc.queryForList("SELECT CAST(e.id AS CHAR) executionId,CAST(e.batch_id AS CHAR) batchId,CAST(e.order_step_id AS CHAR) orderStepId,CAST(e.processor_id AS CHAR) processorId,e.planned_quantity plannedQuantity,e.status,e.version,CAST(e.input_weight AS CHAR) inputWeight,CAST(e.output_weight AS CHAR) outputWeight,CAST(e.returned_weight AS CHAR) returnedWeight,CAST(e.recovered_weight AS CHAR) recoveredWeight,CAST(e.loss_weight AS CHAR) lossWeight,CAST(e.carry_in_weight AS CHAR) carryInWeight,CAST(e.carry_out_weight AS CHAR) carryOutWeight,e.carry_in_quantity carryInQuantity,e.carry_out_quantity carryOutQuantity,e.output_quantity outputQuantity,s.process_name processName,s.output_category outputCategory,s.measurement_mode measurementMode FROM metal_production_execution e JOIN metal_production_order_step s ON s.id=e.order_step_id WHERE e.factory_id=? AND e.batch_id=? ORDER BY s.sequence_no,e.id",factory,batchId);
-        var legacyOutputs=legacyOutputs(raw);batch.put("legacyOutputContributions",legacyOutputs);
-        for(var record:records){java.math.BigDecimal historical=java.math.BigDecimal.ZERO;long historicalQuantity=0;
-            for(var output:legacyOutputs)if(number(output.get("orderStepId"))==number(record.get("orderStepId"))){historical=historical.add(new java.math.BigDecimal(text(output.get("weight"))));historicalQuantity+=number(output.get("quantity"));}
-            record.put("historicalOutputWeight",historical.toPlainString());record.put("historicalOutputQuantity",historicalQuantity);
-            record.put("effectiveOutputWeight",historical.add(new java.math.BigDecimal(text(record.get("outputWeight")))).toPlainString());record.put("effectiveOutputQuantity",historicalQuantity+number(record.get("outputQuantity")));
-        }
         batch.put("executions",records);
         boolean canExecute=scope.isAdmin()||SecurityUtils.hasPermi("metal:work-order:execute");
         var route=(Map<?,?>)batch.get("routeSnapshot");var steps=(List<?>)route.get("steps");
@@ -83,19 +77,6 @@ public class ProductionBatchService {
         return batch;
     }
 
-    /** References an accepted legacy OUTPUT once; it never creates another production event. */
-    List<Map<String,Object>> legacyOutputs(Map<String,Object> batch){
-        if(!"MIGRATION".equals(batch.get("origin_action"))||batch.get("origin_operation_id")==null)return List.of();
-        var ops=jdbc.queryForList("SELECT action,CAST(result AS CHAR) result FROM metal_production_execution_operation WHERE factory_id=? AND id=?",batch.get("factory_id"),batch.get("origin_operation_id"));
-        if(ops.size()!=1||!"LEGACY_ADOPT".equals(ops.get(0).get("action")))return List.of();var result=JSON.parseObject(text(ops.get(0).get("result")));
-        if(result==null||number(result.get("factoryId"))!=number(batch.get("factory_id"))||number(result.get("orderId"))!=number(batch.get("order_id"))||number(result.get("orderItemId"))!=number(batch.get("order_item_id")))return List.of();
-        var components=result.getJSONArray("stockComponents");if(components==null)return List.of();var outputs=new ArrayList<Map<String,Object>>();var seen=new HashSet<Long>();
-        for(Object raw:components){var component=(Map<String,Object>)raw;if(number(component.get("batchId"))!=number(batch.get("id")))continue;long event=number(component.get("productionEventId"));if(!seen.add(event))throw fail("历史产出承接证据重复");
-            var facts=jdbc.queryForList("SELECT ev.weight,ev.quantity,e.order_step_id FROM metal_production_execution_event ev JOIN metal_production_execution e ON e.factory_id=ev.factory_id AND e.id=ev.execution_id JOIN metal_storage_stock st ON st.factory_id=ev.factory_id AND st.id=ev.stock_id JOIN metal_storage_batch_slice sl ON sl.factory_id=st.factory_id AND sl.stock_id=st.id JOIN metal_storage_document d ON d.factory_id=ev.factory_id AND d.id=ev.document_id AND d.status='POSTED' AND d.deleted=0 JOIN metal_storage_event se ON se.factory_id=ev.factory_id AND se.document_id=ev.document_id AND se.line_id=ev.line_id AND se.action='INBOUND' AND se.reversed_by IS NULL WHERE ev.factory_id=? AND ev.id=? AND ev.execution_id=? AND ev.stock_id=? AND ev.event_type='OUTPUT' AND ev.reversed=0 AND e.order_id=? AND e.order_item_id=? AND st.origin_document_id=ev.document_id AND st.origin_line_id=ev.line_id AND sl.id=? AND sl.batch_id=? AND sl.legacy_adoption_operation_id=?",batch.get("factory_id"),event,component.get("sourceExecutionId"),component.get("stockId"),batch.get("order_id"),batch.get("order_item_id"),component.get("stockSliceId"),batch.get("id"),batch.get("origin_operation_id"));
-            if(facts.size()!=1||new java.math.BigDecimal(text(facts.get(0).get("weight"))).compareTo(new java.math.BigDecimal(text(component.get("weight"))))!=0||number(facts.get(0).get("quantity"))!=number(component.get("quantity")))throw fail("历史产出承接证据与原事件不符");
-            var output=new LinkedHashMap<String,Object>(component);output.put("orderStepId",text(facts.get(0).get("order_step_id")));outputs.add(output);
-        }return outputs;
-    }
 
     public Map<String,Object> context(long batchId,Long requested,String intent){
         if(!Set.of("START_STAGE","SUPPLEMENT","COMPLETE","SPLIT","MERGE").contains(text(intent)))throw fail("批次操作上下文无效");
@@ -131,8 +112,6 @@ public class ProductionBatchService {
         if(number(order.get("flow_version"))<1)throw new ServiceException("历史工单未配置真实生产路线，不能创建生产批次",409);
         if(!Set.of("CREATED","IN_PROGRESS").contains(text(order.get("status"))))throw new ServiceException("工单已经完工，不能创建生产批次",409);
         var item=one(jdbc,"SELECT id,quantity FROM metal_production_order_item WHERE order_id=? AND id=? FOR UPDATE",orderId,itemId);
-        // Factory-scope checks may open an older RR snapshot before waiting for the factory lock.
-        if(jdbc.queryForList("SELECT * FROM metal_production_execution WHERE factory_id=? AND order_item_id=? AND batch_id IS NULL AND status<>'CANCELLED' ORDER BY id FOR UPDATE",factory,itemId).stream().anyMatch(e->ProductionExecutionService.legacyAdoption(jdbc,e)==null))throw new ServiceException("产品组存在未映射的历史加工记录，请先核实来源后再创建统一批次",409);
         long allocated=0;
         for(var allocation:jdbc.queryForList("SELECT planned_quantity FROM metal_production_batch WHERE factory_id=? AND order_item_id=? AND lifecycle NOT IN ('SPLIT','MERGED','CANCELLED') ORDER BY id FOR UPDATE",factory,itemId))allocated=Math.addExact(allocated,number(allocation.get("planned_quantity")));
         if(planned!=null&&planned>number(item.get("quantity"))-allocated)throw new ServiceException("本批计划超过产品组剩余未分配目标",409);
@@ -203,7 +182,7 @@ public class ProductionBatchService {
         if(ProductionBatchTransformService.completed(batch,records).size()!=steps.size())throw new ServiceException("本批必需工序尚未全部完成",409);
         Long planned=planned(batch.get("planned_quantity"));
         var material=new ProductionBatchMaterialService(jdbc);
-        for(var record:records)if(material.enabled()){
+        for(var record:records){
             var remaining=material.remaining(id(record.get("id")));
             if(new java.math.BigDecimal(text(remaining.get("weight"))).signum()!=0||number(remaining.get("quantity"))!=0)throw new ServiceException("本批仍有未处置的实际来源余额，不能完工",409);
         }

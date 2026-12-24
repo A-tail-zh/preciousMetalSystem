@@ -111,6 +111,14 @@ export const dynamicRoutes = [
     children: [{path:'',component:()=>import('@/views/metal/storage-inventory/index.vue'),name:'StorageInventory',meta:{title:'仓储管理',noCache:true}}]
   },
   {
+    path: '/metal/my-reviews',
+    name: 'MyReviewsRoot',
+    component: Layout,
+    hidden: true,
+    permissions: ['metal:warehouse-order:receive','metal:warehouse-order:accept','metal:storage-review:manage'],
+    children: [{path:'',component:()=>import('@/views/metal/storage-preview/PendingReviews.vue'),props:{initiallyOpen:true},name:'MyReviews',meta:{title:'我的复验',noCache:true}}]
+  },
+  {
     path: '/metal/storage-orders',
     name: 'StorageOrdersRoot',
     component: Layout,

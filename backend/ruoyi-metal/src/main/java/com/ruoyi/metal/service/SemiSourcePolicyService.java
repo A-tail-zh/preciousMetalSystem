@@ -1,6 +1,8 @@
 package com.ruoyi.metal.service;
 
-import java.util.*;import java.nio.charset.StandardCharsets;import java.security.MessageDigest;
+import org.apache.commons.codec.digest.DigestUtils;
+
+import java.util.*;import java.nio.charset.StandardCharsets;
 import com.alibaba.fastjson2.JSON;import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.common.exception.ServiceException;import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.metal.security.FactoryScope;import org.springframework.stereotype.Service;
@@ -12,7 +14,7 @@ public class SemiSourcePolicyService {
  private final JdbcTemplate jdbc;private final FactoryScope scope;
  public SemiSourcePolicyService(JdbcTemplate j,FactoryScope s){jdbc=j;scope=s;}
  static long n(Object v){return SemiFlowService.num(v);}static String t(Object v){return SemiFlowService.text(v);}
- static String hash(Object v){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.toJSONString(v).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
+ static String hash(Object v){return DigestUtils.sha256Hex(JSON.toJSONString(v).getBytes(StandardCharsets.UTF_8));}
  private Map<String,Object> one(String q,Object...a){var r=jdbc.queryForList(q,a);if(r.size()!=1)throw new ServiceException("工艺许可或工单明细不存在");return r.get(0);}
  public List<Long> route(long item){return jdbc.queryForList("SELECT process_id FROM metal_work_order_step WHERE item_id=? ORDER BY sequence_no",item).stream().map(r->n(r.get("process_id"))).toList();}
  public Map<String,Object> context(long item){var c=one("SELECT i.*,w.factory_id,w.del_flag FROM metal_work_order_item i JOIN metal_work_order w ON w.work_order_id=i.work_order_id WHERE i.item_id=? AND w.del_flag='0'",item);scope.check(n(c.get("factory_id")));var p=JSON.parseObject(t(c.get("product_snapshot")));if(p==null||p.getString("specification")==null||p.getString("specification").isBlank())throw new ServiceException("缺少规格快照，请人工核对");c.put("spec",p.getString("specification").trim());c.put("route",route(item));return c;}

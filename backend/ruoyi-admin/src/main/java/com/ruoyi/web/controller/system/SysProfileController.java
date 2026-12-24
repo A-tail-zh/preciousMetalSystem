@@ -63,7 +63,12 @@ public class SysProfileController extends BaseController
     @PutMapping
     public AjaxResult updateProfile(@jakarta.validation.Valid @RequestBody com.ruoyi.metal.service.ProfileManagementService.Profile input)
     {
-        boolean relogin=profileService.update(input);
+        boolean relogin;
+        try {
+            relogin = profileService.update(input);
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return AjaxResult.error("手机号或登录账号已被使用");
+        }
         if(!relogin){LoginUser login=getLoginUser();long authenticated=login.getUser().getAuthVersion();SysUser refreshed=userService.selectUserById(login.getUserId());refreshed.setAuthVersion(authenticated);login.setUser(refreshed);tokenService.setLoginUser(login);}
         return success().put("requireRelogin",relogin).put("version",profileService.version());
     }

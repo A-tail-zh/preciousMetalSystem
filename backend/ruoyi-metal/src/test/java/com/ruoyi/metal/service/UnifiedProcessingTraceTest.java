@@ -69,8 +69,8 @@ class UnifiedProcessingTraceTest {
   for(String column:List.of("b.process_role processRole","b.output_stage outputStage","b.measurement_mode measurementMode"))assertTrue(reports.contains(column),column);
  }
  @Test void productPlanProbeReturnsVersionWithoutChangingItsSavedSnapshot(){
-  var jdbc=mock(JdbcTemplate.class);var products=mock(ProductService.class);var product=new ProductRecord();
-  product.setCode("P1");product.setName("杆");product.setCategory("铱杆实心");product.setDimensions(Map.of("diameter","1"));product.setProcesses(List.of());product.setVersion(9);
+  var jdbc=mock(JdbcTemplate.class);var products=mock(ProductService.class);var product=new ProductRecord();product.setCalculationVersion(2);
+  product.setMetalTypeId(1L);product.setCode("P1");product.setName("杆");product.setCategory("铱杆");product.setProductType("杆");product.setMetalTypeName("铱");product.setDimensions(Map.of("innerDiameter","0","outerDiameter","1","length","2"));product.setProcesses(List.of());product.setVersion(9);
   when(products.detail(1L)).thenReturn(product);
   when(jdbc.queryForList(anyString(),any(Object[].class))).thenAnswer(call->call.<String>getArgument(0).startsWith("SELECT factory_id")?List.of(Map.of("factory_id",2L)):List.of(Map.of("product_id",1L)));
   var service=new WorkOrderService(jdbc,null,mock(FactoryScope.class),products);

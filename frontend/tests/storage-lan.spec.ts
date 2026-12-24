@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test'
+import {parseCsv} from '../src/views/metal/storage-preview/csv'
 
 test('production flow hides manual creation and the automatic batch hint',async({page,baseURL})=>{
  const {writes}=await setup(page,baseURL!,(path)=>{
@@ -7,7 +8,7 @@ test('production flow hides manual creation and the automatic batch hint',async(
  })
  await page.goto('/metal/production-order');await factory(page);await page.getByRole('button',{name:'查看',exact:true}).click()
  const parent=page.getByRole('dialog',{name:'生产工单完整流程',exact:true})
- await expect(parent.getByText('加工批次与物料平衡',{exact:true})).toBeVisible()
+ await expect(parent.getByRole('heading',{name:'工序加工记录与物料平衡',exact:true})).toBeVisible()
  await expect(parent.getByRole('button',{name:'创建加工批次',exact:true})).toHaveCount(0)
  await expect(page.getByRole('dialog',{name:'创建加工批次',exact:true})).toHaveCount(0)
  await expect(parent.getByText(/请在仓储「生产领料出库」时/)).toHaveCount(0)
@@ -15,13 +16,10 @@ test('production flow hides manual creation and the automatic batch hint',async(
 })
 
 test('production issue keeps automatic batch fields without selecting an existing batch',async({page,baseURL})=>{
- const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:{productionOrders:[{id:'71',number:'GD71'}],orderItems:[{id:'81',orderId:'71',productName:'产品甲',steps:[{id:'2',sequenceNo:2,processName:'工序002',measurementMode:'WEIGHT'}]}],people:[{id:'9',name:'加工甲',canReceive:true}]}}:undefined)
+ const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:productionOptions}:undefined)
  await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('button',{name:'添加',exact:true}).click()
  const dialog=page.getByRole('dialog',{name:'添加出库单',exact:true})
- await dialog.getByRole('combobox',{name:'生产工单',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'GD71',exact:true}).click()
- await dialog.getByRole('combobox',{name:'产品组',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'产品甲 / 81',exact:true}).click()
- await dialog.getByRole('combobox',{name:'目标工序',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'2 工序002',exact:true}).click()
- await dialog.getByRole('combobox',{name:'加工人员',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'加工甲',exact:true}).click()
+ await selectProduction(page,dialog)
  await expect(dialog.getByRole('combobox',{name:'加工批次',exact:true})).toHaveCount(0)
  await expect(dialog.getByText('加工批次（可空=出库自动建批）',{exact:true})).toHaveCount(0);expect(writes).toHaveLength(0)
 })
@@ -41,36 +39,43 @@ for(const original of ['8',''])test(`unused batch edits personnel and planned qu
 })
 
 test('invalid fixed production reviewer displays person name and blocks submission',async({page,baseURL})=>{
- const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:{productionOrders:[{id:'71',number:'GD71'}],executions:[{id:'91',orderId:'71',processorId:'8',processorName:'仓管甲',processName:'工序002',status:'OPEN'}],people:[{id:'8',name:'仓管甲',canReceive:false}]}}:undefined)
- await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('button',{name:'添加',exact:true}).click();const dialog=page.getByRole('dialog',{name:'添加出库单',exact:true});await dialog.getByRole('combobox',{name:'生产工单',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'GD71',exact:true}).click();await dialog.getByRole('combobox',{name:'加工批次',exact:true}).press('ArrowDown');await page.getByRole('option').filter({hasText:'工序002'}).click();await expect(dialog.getByText('仓管甲',{exact:true})).toBeVisible();await expect(dialog.getByText('批次加工人员没有有效的领料复验权限，请先编辑批次调整人员',{exact:true})).toBeVisible();await dialog.getByRole('button',{name:'保存草稿',exact:true}).click();expect(writes).toHaveLength(0)
+ const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:{productionOrders:[{id:'71',number:'GD71'}],sourceOutboundOrders:[{id:'51',number:'OUT51',available:true,orderId:'71',executionId:'91',processorId:'8'}],executions:[{id:'91',orderId:'71',processorId:'8',processorName:'仓管甲',processName:'工序002',status:'OPEN'}],people:[{id:'8',name:'仓管甲',canReceive:false}]}}:undefined)
+ await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('button',{name:'添加',exact:true}).click();const dialog=page.getByRole('dialog',{name:'添加出库单',exact:true});await dialog.getByRole('combobox',{name:'生产工单',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'GD71',exact:true}).click();await dialog.getByText('补料',{exact:true}).click();await dialog.getByRole('combobox',{name:'原出库单',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'OUT51',exact:true}).click();await expect(dialog.getByText('仓管甲',{exact:true})).toBeVisible();await expect(dialog.getByText('批次加工人员没有有效的领料复验权限，请先调整加工人员',{exact:true})).toBeVisible();await dialog.getByRole('button',{name:'保存草稿',exact:true}).click();expect(writes).toHaveLength(0)
 })
+
+async function selectProduction(page:Page,dialog:ReturnType<Page['getByRole']>){
+ await dialog.getByRole('combobox',{name:'生产工单',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'GD71',exact:true}).click()
+ await dialog.getByRole('combobox',{name:'产品组',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'产品甲 / 81',exact:true}).click()
+ await dialog.getByRole('combobox',{name:'目标工序',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'2 工序002',exact:true}).click()
+ await dialog.getByRole('combobox',{name:'加工人员',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'加工甲',exact:true}).click()
+}
 
 for(const type of ['PRODUCTION_OUT','PRODUCT_OUT'])test('stock selector category filter '+type,async({page,baseURL})=>{
- await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:{warehouses:[warehouse],stocks:['RAW','SEMI','PRODUCT'].map((category,i)=>({...stock,id:String(41+i),category,identity:{name:'同名物料'},batchNo:'ST'+i}))}}:undefined)
- await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('button',{name:'添加',exact:true}).click();const order=page.getByRole('dialog',{name:'添加出库单',exact:true});if(type==='PRODUCT_OUT'){await order.getByRole('combobox',{name:'单据类型',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'产品出库',exact:true}).click()}await order.getByRole('combobox',{name:'仓库/库房',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'原料库',exact:true}).click();await page.keyboard.press('Escape');await order.getByRole('button',{name:'添加物料',exact:true}).click();const dialog=page.getByRole('dialog',{name:'物料明细',exact:true});await dialog.getByRole('combobox',{name:'库存物料',exact:true}).press('ArrowDown');for(const label of ['【原料】','【半成品】','【成品】'])await expect(page.getByRole('option').filter({hasText:label})).toHaveCount((type==='PRODUCT_OUT')===(label==='【成品】')?1:0)
+ await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:{...productionOptions,warehouses:[warehouse],stocks:['RAW','SEMI','PRODUCT'].map((category,i)=>({...stock,id:String(41+i),category,materialId:'5',productId:'7',ownerships:[{ownerId:0,weight:'10.00',quantity:0}],identity:{name:'同名物料'},batchNo:'ST'+i}))}}:undefined)
+ await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('button',{name:'添加',exact:true}).click();const order=page.getByRole('dialog',{name:'添加出库单',exact:true});if(type==='PRODUCTION_OUT'){await selectProduction(page,order)}else{await order.getByRole('combobox',{name:'单据类型',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'产品出库',exact:true}).click()}await order.getByRole('combobox',{name:'仓库/库房',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'原料库',exact:true}).click();await page.keyboard.press('Escape');await order.getByRole('button',{name:'添加物料',exact:true}).click();const dialog=page.getByRole('dialog',{name:'物料明细',exact:true});await dialog.getByRole('combobox',{name:'库存物料',exact:true}).press('ArrowDown');for(const label of ['【原料】','【半成品】','【成品】'])await expect(page.getByRole('option').filter({hasText:label})).toHaveCount((type==='PRODUCT_OUT')===(label==='【成品】')?1:0)
 })
 
-for(const mode of ['WEIGHT','PIECE','EMPTY','ABSENT'])test(`source table expands on demand and factory zero selection ${mode}`,async({page,baseURL})=>{
+for(const mode of ['WEIGHT','PIECE','EMPTY','ABSENT'])test(`stock selection preserves ownership and requires available balance ${mode}`,async({page,baseURL})=>{
  const ownerships=mode==='ABSENT'?[]:mode==='EMPTY'?[{ownerId:0,weight:'10.00',quantity:0}]:[{ownerId:0,weight:'10.00',quantity:10},{ownerId:8,ownerName:'客户甲',weight:'10.00',quantity:10}]
- const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:{warehouses:[warehouse],stocks:[{...stock,measurementMode:mode==='WEIGHT'?'WEIGHT':'PIECE',ownerships}]}}:undefined)
+ const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-orders/options'?{code:200,data:{...productionOptions,warehouses:[warehouse],stocks:[{...stock,materialId:'5',quantity:10,measurementMode:mode==='WEIGHT'?'WEIGHT':'PIECE',ownerships}]}}:undefined)
  await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('button',{name:'添加',exact:true}).click()
- const editor=page.getByRole('dialog',{name:'添加出库单',exact:true});await editor.getByRole('combobox',{name:'仓库/库房',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'原料库',exact:true}).click();await page.keyboard.press('Escape');await editor.getByRole('button',{name:'添加物料',exact:true}).click()
- const line=page.getByRole('dialog',{name:'物料明细',exact:true});await line.getByRole('combobox',{name:'库存物料',exact:true}).press('ArrowDown');await page.getByRole('option').filter({hasText:'10.00g'}).click()
- await expect(line.getByRole('heading',{name:'领料来源分配',exact:true})).toHaveCount(0);await expect(line.getByText(/本客户及工厂料不足/)).toHaveCount(0)
- await line.getByRole('button',{name:'添加来源',exact:true}).click();await expect(line.getByRole('heading',{name:'领料来源分配',exact:true})).toBeVisible()
- await line.getByRole('combobox',{name:'来源料权方',exact:true}).press('ArrowDown')
- if(['EMPTY','ABSENT'].includes(mode)){await expect(page.getByRole('option',{name:'工厂自有（当前批次无可用库存）',exact:true})).toHaveAttribute('aria-disabled','true');await page.keyboard.press('Escape')}
- else{
-  await page.getByRole('option',{name:mode==='WEIGHT'?'工厂自有（10.00g）':'工厂自有（10件 / 10.00g）',exact:true}).click()
-  await line.getByRole('textbox',{name:'实测净重（g）',exact:true}).fill('1.00');if(mode==='PIECE')await line.getByRole('textbox',{name:'数量（件）',exact:true}).fill('1')
-  await line.locator('.allocation-table .el-input__inner').nth(0).fill('1.00');if(mode==='PIECE')await line.locator('.allocation-table .el-input__inner').nth(1).fill('1')
-  await line.getByRole('button',{name:'确认',exact:true}).click();await expect(line).toBeHidden();await editor.getByRole('button',{name:'编辑',exact:true}).click();await expect(line.getByRole('heading',{name:'领料来源分配',exact:true})).toBeVisible();await expect(line.locator('.allocation-table').getByText(mode==='WEIGHT'?'工厂自有（10.00g）':'工厂自有（10件 / 10.00g）',{exact:true})).toBeVisible()
+ const editor=page.getByRole('dialog',{name:'添加出库单',exact:true});await selectProduction(page,editor);await editor.getByRole('combobox',{name:'仓库/库房',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'原料库',exact:true}).click();await page.keyboard.press('Escape');await editor.getByRole('button',{name:'添加物料',exact:true}).click()
+ const line=page.getByRole('dialog',{name:'物料明细',exact:true});await line.getByRole('combobox',{name:'库存物料',exact:true}).press('ArrowDown');const own=page.getByRole('option',{name:/工厂自有.*M21/})
+ if(mode==='EMPTY'||mode==='ABSENT'){
+  await expect(own).toHaveCount(0);await page.keyboard.press('Escape')
+  await line.getByRole('button',{name:'确认',exact:true}).click();await expect(line).toContainText('请选择当前客户有效库存')
+ }else{
+  await expect(page.getByRole('option',{name:/客户甲.*M21/})).toBeVisible()
+  await own.click();await line.getByRole('textbox',{name:'实测净重（g）',exact:true}).fill('1.00')
+  if(mode==='PIECE')await line.getByRole('textbox',{name:'数量（件）',exact:true}).fill('1')
+  await line.getByRole('button',{name:'确认',exact:true}).click();await expect(line).toBeHidden()
+  await editor.getByRole('button',{name:'编辑',exact:true}).click();await expect(line).toContainText('工厂自有')
  }
- await line.getByRole('button',{name:'添加来源',exact:true}).click();await expect(line.getByRole('combobox',{name:'来源料权方',exact:true})).toHaveCount(2)
- await line.getByRole('button',{name:'移除',exact:true}).first().click();await line.getByRole('button',{name:'移除',exact:true}).click();await expect(line.getByRole('heading',{name:'领料来源分配',exact:true})).toHaveCount(0);await expect(line.getByRole('button',{name:'添加来源',exact:true})).toBeVisible();expect(writes).toHaveLength(0)
+ expect(writes.map(r=>r.path)).toEqual(mode==='EMPTY'||mode==='ABSENT'?[]:['/metal/storage-orders/reservations'])
 })
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const productionOptions={productionOrders:[{id:'71',number:'GD71'}],orderItems:[{id:'81',orderId:'71',productName:'产品甲',steps:[{id:'2',sequenceNo:2,processName:'工序002',measurementMode:'WEIGHT'}]}],people:[{id:'9',name:'加工甲',canReceive:true}]}
 const warehouse={id:'11',factoryId:'101',name:'原料库',sortOrder:0,status:'0',version:0}
 const material={id:'21',code:'M21',name:'原料',measurementMode:'WEIGHT',materialForm:'METAL'}
 const stock={id:'41',factoryId:'101',warehouseId:'11',category:'RAW',netWeight:'10.00',measurementMode:'WEIGHT',identity:{code:'M21',name:'原料'}}
@@ -100,6 +105,9 @@ async function setup(page:Page,baseURL:string,override?:(path:string,method:stri
     if(path==='/metal/storage-inventory/list')body={code:200,rows:[stock],total:1}
     if(path==='/metal/storage-orders/options')body={code:200,data:{warehouses:[warehouse],materials:[material],stocks:[stock],people:[{id:'9',name:'仓管员',canAccept:true,canReceive:true}]}}
     if(method!=='GET')body={code:200,data:{id:'31',version:1}}
+    if(path==='/metal/storage-orders/reservations'&&method==='POST'){
+      body={code:200,data:{sessionId:data.sessionId,version:(data.version??0)+1,status:'TEMP',lines:data.lines}}
+    }
     body=override?.(path,method,data)??body
     await route.fulfill({json:body})
   })
@@ -110,6 +118,53 @@ async function factory(page:Page){
   await page.getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown')
   await page.getByRole('option',{name:'本厂',exact:true}).click()
 }
+
+test('new outbound keeps raw and product dispatch, with semi dispatch still searchable in history',async({page,baseURL})=>{
+ await setup(page,baseURL!)
+ await page.goto('/metal/storage-orders')
+ await factory(page)
+ await page.locator('.storage-filter').getByText('单据类型',{exact:true}).click()
+ await expect(page.getByRole('option',{name:'半成品出库',exact:true})).toBeVisible()
+ await page.keyboard.press('Escape')
+ await page.getByRole('button',{name:'添加',exact:true}).click()
+ const form=page.getByRole('dialog',{name:'添加出库单',exact:true})
+ const picker=form.getByRole('combobox',{name:'单据类型',exact:true})
+ await picker.press('ArrowDown')
+ const options=page.locator('[id="'+await picker.getAttribute('aria-controls')+'"]').getByRole('option')
+ await expect(options).toHaveText(['生产出库','原材料提料出库','产品出库'])
+})
+
+for(const [type,label] of [['RAW_OUT','原材料提料出库'],['SEMI_OUT','半成品出库']]){
+ test('saved outbound draft preserves its original type '+type,async({page,baseURL})=>{
+  const draft={...document,kind:'OUT',type,status:'DRAFT',number:'OUT31',creatorId:'1',reviewerId:'9',lines:[]}
+  await setup(page,baseURL!,path=>{
+   if(path==='/metal/storage-orders/list')return {code:200,rows:[draft],total:1}
+   if(path==='/metal/storage-orders/31')return {code:200,data:draft}
+  })
+  await page.goto('/metal/storage-orders')
+  await factory(page)
+  await page.getByRole('row').filter({hasText:'OUT31'}).getByRole('button',{name:'编辑',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'编辑出库单',exact:true})
+  await expect(dialog.getByRole('combobox',{name:'单据类型',exact:true})).toBeDisabled()
+  await expect(dialog.getByText(label,{exact:true})).toBeVisible()
+ })
+}
+
+test('review-only staff land on assigned tasks and can submit their inbound review',async({page,baseURL})=>{
+ const {writes}=await setup(page,baseURL!,path=>{
+  if(path==='/getInfo')return {code:200,user:{userId:9,userName:'reviewer',factoryId:'101'},roles:['reviewer'],permissions:['metal:warehouse-order:accept']}
+  if(path==='/metal/storage-orders/31')return {code:200,data:{...document,reviewerId:'9'}}
+ })
+ await page.goto('/index')
+ await expect(page).toHaveURL(/\/metal\/my-reviews$/)
+ const drawer=page.getByRole('dialog',{name:'待复验消息',exact:true})
+ await drawer.getByRole('button',{name:/IN31/}).click()
+ const review=page.getByRole('dialog',{name:'单据复验',exact:true})
+ await review.getByRole('button',{name:'确认过账',exact:true}).click()
+ await expect(review).toBeHidden()
+ expect(writes.map(w=>w.path)).toEqual(['/metal/storage-orders/31/review'])
+ expect(writes[0].body).toMatchObject({factoryId:'101',version:1,reviewRound:1,lines:[{id:'51',actualNetWeight:'10.00'}]})
+})
 
 test('HTTP warehouse create, edit and delete send valid independent request IDs',async({page,baseURL})=>{
   let rows:any[]=[]
@@ -191,7 +246,7 @@ test('HTTP review reassignment sends the original task round',async({page,baseUR
 })
 
 test('review reassignment uses task-specific candidates without general warehouse options',async({page,baseURL})=>{
- const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-review-tasks/61'?{code:200,data:{id:'61',version:1,reviewRound:1,document,reviewers:[{id:'10',name:'可复验仓管'}]}}:path==='/metal/storage-orders/options'?{code:403,msg:'没有仓储列表权限'}:undefined)
+ const {writes}=await setup(page,baseURL!,(path)=>path==='/metal/storage-review-tasks/61'?{code:200,data:{id:'61',version:1,reviewRound:1,document,reviewers:[{id:'8',name:'原单发起人'},{id:'10',name:'可复验仓管'}]}}:path==='/metal/storage-orders/options'?{code:403,msg:'没有仓储列表权限'}:undefined)
  await page.goto('/metal/storage-warehouses');await factory(page);await page.getByRole('button',{name:/待复验消息/}).click();const drawer=page.getByRole('dialog',{name:'待复验消息',exact:true});await drawer.getByRole('combobox').last().press('ArrowDown');await page.getByRole('option',{name:'本厂待复验管理',exact:true}).click();await drawer.getByRole('button',{name:'转派',exact:true}).click();const dialog=page.getByRole('dialog',{name:'转派复验任务'});await expect(dialog.getByRole('combobox')).toBeEnabled();await dialog.getByRole('combobox').press('ArrowDown');await expect(page.getByRole('option',{name:'可复验仓管',exact:true})).toBeVisible();await expect(page.getByRole('option',{name:'原单发起人',exact:true})).toBeVisible();await expect(page.getByRole('option',{name:'只有领料权限',exact:true})).toHaveCount(0);expect(writes).toHaveLength(0)
 })
 
@@ -232,7 +287,8 @@ test('HTTP CSV import creates line UUIDs and draft submission uses separate keys
   const file=await download,stream=await file.createReadStream(),chunks:Buffer[]=[]
   for await(const chunk of stream!)chunks.push(chunk)
   const header=Buffer.concat(chunks).toString('utf8').trimEnd()
-  const row=['','21','','','0','12.34','','','','','METAL','','','局域网导入'].join(',')
+  const cells:Record<string,string>={'物料ID':'21','料权客户ID(工厂填0)':'0','净重(g)':'12.34','形态(POWDER/UNTREATED/METAL)':'METAL','备注':'局域网导入'}
+  const row=parseCsv(header)[0].map(label=>cells[label]??'').join(',')
   await dialog.locator('input[type=file]').setInputFiles({name:'来料.csv',mimeType:'text/csv',buffer:Buffer.from(header+'\r\n'+row+'\r\n')})
   await expect(dialog.getByRole('cell',{name:'12.34',exact:true})).toBeVisible()
   await dialog.getByRole('button',{name:'提交复验',exact:true}).click()
@@ -283,6 +339,7 @@ test('inventory physical ledger displays document and deltas without duplicating
   })
   await page.goto('/metal/storage-inventory');await factory(page)
   await page.getByRole('row').filter({hasText:'M21'}).getByRole('button',{name:'查看详情',exact:true}).click()
+  await page.getByRole('button',{name:'查看来源流水',exact:true}).click()
   const table=page.getByRole('dialog',{name:'库存详情'}).locator('.physical-ledger')
   await expect(table.locator('tbody tr')).toHaveCount(2)
   await expect(table.getByRole('cell',{name:'IN31',exact:true})).toHaveCount(1)
@@ -322,8 +379,9 @@ for(const mode of ['WEIGHT','PIECE'])test(`review source labels and ${mode} quan
 
 for(const type of ['SEMI_IN','EXTERNAL_SEMI_IN'])test(`HTTP ${type} draft keeps only its applicable source fields`,async({page,baseURL})=>{
   const externalSource={sourceReference:'外来凭据',completedProcessIds:['71']}
-  const draft={...document,type,status:'DRAFT',creatorId:'1',reviewerId:'9',warehouseIds:['11'],orderId:type==='SEMI_IN'?'81':null,executionId:type==='SEMI_IN'?'91':null,lines:[{...document.lines[0],productId:'21',externalSource}]}
+  const draft={...document,type,status:'DRAFT',creatorId:'1',reviewerId:'9',warehouseIds:['11'],...(type==='SEMI_IN'?{orderId:'71',orderItemId:'81',orderStepId:'2',processorId:'9',sourceOutboundId:'51',batchId:'101',executionId:'91'}:{}),lines:[{...document.lines[0],productId:'21',externalSource}]}
   const {writes,errors}=await setup(page,baseURL!,(path,method)=>{
+    if(path==='/metal/storage-orders/options'&&type==='SEMI_IN')return {code:200,data:{...productionOptions,warehouses:[warehouse],people:[{id:'9',name:'仓管员',canAccept:true,canReceive:true}],executions:[{id:'91',orderId:'71',orderItemId:'81',orderStepId:'2',processorId:'9',expectedProductId:'21',outputCategory:'SEMI',measurementMode:'WEIGHT',status:'OPEN'}],sourceOutboundOrders:[{id:'51',number:'OUT51',available:true,orderId:'71',executionId:'91',batchId:'101'}]}}
     if(path==='/metal/storage-orders/list')return {code:200,rows:[draft],total:1}
     if(path==='/metal/storage-orders/31'&&method==='GET')return {code:200,data:draft}
   })
@@ -334,7 +392,7 @@ for(const type of ['SEMI_IN','EXTERNAL_SEMI_IN'])test(`HTTP ${type} draft keeps 
   await expect(dialog).toBeHidden();expect(writes).toHaveLength(1)
   if(type==='SEMI_IN'){
     expect(writes[0].body.lines[0]).not.toHaveProperty('externalSource')
-    expect(writes[0].body).toMatchObject({orderId:'81',executionId:'91'})
+    expect(writes[0].body).toMatchObject({orderId:'71',executionId:'91',sourceOutboundId:'51'})
   }else expect(writes[0].body.lines[0].externalSource).toEqual(externalSource)
   expect(errors).toEqual([])
 })
@@ -489,10 +547,10 @@ test('finished goods in an old production draft stay visible but cannot be saved
   if(path==='/metal/storage-orders/options')return {code:200,data:{warehouses:[warehouse],stocks:[stock],productionOrders:[{id:'81',number:'GD81'}],executions:[{id:'91',orderId:'81',processorId:'9',processName:'工序2',status:'OPEN'}],people:[{id:'9',name:'加工甲',canReceive:true}]}}
  })
  await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('row').filter({hasText:'OUT31'}).getByRole('button',{name:'编辑',exact:true}).click();const d=page.getByRole('dialog',{name:'编辑出库单',exact:true})
- await expect(d.getByRole('combobox',{name:'领料方式',exact:true})).toBeDisabled();await expect(d.getByRole('combobox',{name:'加工批次',exact:true})).toBeDisabled();
+ await expect(d.getByRole('radiogroup',{name:'领料方式',exact:true})).toHaveCount(0);await expect(d.getByRole('combobox',{name:'加工批次',exact:true})).toHaveCount(0);
  await expect(d.getByText('（不可用于生产领料，请重新选择）',{exact:true})).toBeVisible();await expect(d.getByRole('cell',{name:'保留备注',exact:true})).toBeVisible();await d.getByRole('button',{name:'保存草稿',exact:true}).click();await expect(d.getByText('生产领料仅支持本厂原料或半成品，请重新选择失效明细',{exact:true})).toBeVisible();expect(writes).toHaveLength(0)
  const downloaded=page.waitForEvent('download');await d.getByRole('button',{name:'下载模板',exact:true}).click();const stream=await(await downloaded).createReadStream(),chunks:Buffer[]=[];for await(const chunk of stream!)chunks.push(chunk)
- const header=Buffer.concat(chunks).toString('utf8').trimEnd(),row=['43','','','','0','7.00','','','','','','','','导入成品'].join(',');await d.locator('input[type=file]').setInputFiles({name:'成品.csv',mimeType:'text/csv',buffer:Buffer.from(header+'\r\n'+row+'\r\n')});await expect(d.getByText(/第2行：生产领料仅支持本厂原料或半成品，不能选择成品/)).toBeVisible();await expect(d.getByRole('cell',{name:'保留备注',exact:true})).toBeVisible();expect(writes).toHaveLength(0)
+ const header=Buffer.concat(chunks).toString('utf8').trimEnd(),cells:Record<string,string>={'库存ID':'43','料权客户ID(工厂填0)':'0','净重(g)':'7.00','备注':'导入成品'},row=parseCsv(header)[0].map(label=>cells[label]??'').join(',');await d.locator('input[type=file]').setInputFiles({name:'成品.csv',mimeType:'text/csv',buffer:Buffer.from(header+'\r\n'+row+'\r\n')});await expect(d.getByText(/第2行：生产领料仅支持本厂原料或半成品，不能选择成品/)).toBeVisible();await expect(d.getByRole('cell',{name:'保留备注',exact:true})).toBeVisible();expect(writes).toHaveLength(0)
 })
 
 for(const entry of ['list','message'])test(`shared review mixed sources edit once and keep expansion ${entry}`,async({page,baseURL})=>{
@@ -533,18 +591,18 @@ test('batch close disables repeated confirmation and ignores response after page
 test('new issue hides reserved batch and switching to supplement releases the auto batch',async({page,baseURL})=>{
  let reserved=false
  const {writes}=await setup(page,baseURL!,(path,method,body)=>{
-  if(path==='/metal/storage-orders/options')return {code:200,data:{warehouses:[warehouse],stocks:[stock],productionOrders:[{id:'71',number:'GD71'}],orderItems:[{id:'81',orderId:'71',productName:'产品甲',steps:[{id:'2',sequenceNo:1,processName:'酸洗',measurementMode:'WEIGHT'}]}],executions:reserved?[{id:'91',orderId:'71',status:'OPEN',processorId:'9',processName:'酸洗'}]:[],people:[{id:'9',name:'加工甲',canReceive:true}]}}
+  if(path==='/metal/storage-orders/options')return {code:200,data:{warehouses:[warehouse],stocks:[{...stock,materialId:'21',ownerships:[{ownerId:'0',weight:'10.00'}]}],sourceOutboundOrders:reserved?[{id:'51',number:'OUT51',available:true,orderId:'71',orderItemId:'81',orderStepId:'2',processorId:'9',executionId:'91',batchId:'101'}]:[],productionOrders:[{id:'71',number:'GD71'}],orderItems:[{id:'81',orderId:'71',productName:'产品甲',steps:[{id:'2',sequenceNo:1,processName:'酸洗',measurementMode:'WEIGHT'}]}],executions:reserved?[{id:'91',orderId:'71',status:'OPEN',processorId:'9',processName:'酸洗'}]:[],people:[{id:'9',name:'加工甲',canReceive:true}]}}
   if(path==='/metal/storage-orders/reservations'&&method==='POST'){reserved=true;return {code:200,data:{status:'TEMP',version:1,executionId:'91',processorId:'9',orderItemId:'81',orderStepId:'2',lines:body.lines}}}
   if(path.endsWith('/release'))return {code:200,data:{status:'RELEASED',version:2}}
  })
  await page.goto('/metal/storage-orders');await factory(page);await page.getByRole('button',{name:'添加',exact:true}).click()
  const d=page.getByRole('dialog',{name:'添加出库单',exact:true})
  async function choose(label:string,option:string){await d.getByRole('combobox',{name:label,exact:true}).press('ArrowDown');await page.getByRole('option',{name:option,exact:true}).click();if(label==='仓库/库房')await page.keyboard.press('Escape')}
- await choose('生产工单','GD71');await choose('产品组','产品甲 / 81');await choose('目标工序','1 酸洗');await choose('加工人员','加工甲');await choose('仓库/库房','原料库')
+ await choose('生产工单','GD71');await expect(d.getByText('1 酸洗',{exact:true})).toBeVisible();await choose('加工人员','加工甲');await choose('仓库/库房','原料库')
  await d.getByRole('button',{name:'添加物料',exact:true}).click();const line=page.getByRole('dialog',{name:'物料明细',exact:true});await line.getByRole('combobox',{name:'库存物料',exact:true}).press('ArrowDown');await page.getByRole('option').filter({hasText:'M21'}).click();await line.getByRole('textbox',{name:'实测净重（g）',exact:true}).fill('1.00');await line.getByRole('button',{name:'确认',exact:true}).click();await expect(line).toBeHidden()
  expect(writes.find(w=>w.path==='/metal/storage-orders/reservations')?.body.executionMode).toBe('NEW');await expect(d.getByRole('combobox',{name:'加工批次',exact:true})).toHaveCount(0)
  await d.getByRole('combobox',{name:'指定复验人员',exact:true}).press('ArrowDown');await expect(page.getByRole('option',{name:'加工甲',exact:true})).toBeVisible();await page.keyboard.press('Escape')
- await choose('领料方式','已有批次补领料');await page.getByRole('button',{name:'确定',exact:true}).click();await expect(d.getByRole('combobox',{name:'加工批次',exact:true})).toBeVisible();expect(writes.filter(w=>w.path.endsWith('/release'))).toHaveLength(1)
- await d.getByRole('button',{name:'保存草稿',exact:true}).click();await expect(d.getByRole('alert').getByText('请选择加工批次',{exact:true})).toBeVisible();expect(writes.filter(w=>w.path==='/metal/storage-orders')).toHaveLength(0)
- await d.getByRole('combobox',{name:'加工批次',exact:true}).press('ArrowDown');await page.getByRole('option').filter({hasText:'91 /'}).click();await expect(d.getByRole('combobox',{name:'产品组',exact:true})).toHaveCount(0)
+ await d.getByText('补料',{exact:true}).click();await page.getByRole('button',{name:'确定',exact:true}).click();await expect(d.getByRole('combobox',{name:'原出库单',exact:true})).toBeVisible();expect(writes.filter(w=>w.path.endsWith('/release'))).toHaveLength(1)
+ await d.getByRole('button',{name:'保存草稿',exact:true}).click();await expect(d.getByRole('alert').getByText('请选择原出库单',{exact:true})).toBeVisible();expect(writes.filter(w=>w.path==='/metal/storage-orders')).toHaveLength(0)
+ await choose('原出库单','OUT51');await expect(d.getByRole('combobox',{name:'产品组',exact:true})).toHaveCount(0)
 })

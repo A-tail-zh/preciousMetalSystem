@@ -1,12 +1,14 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.util.*;
 import java.util.stream.Collectors;
 import java.time.*;
 import java.math.*;
 import java.time.format.DateTimeFormatter;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -142,27 +144,30 @@ public class DashboardService {
         return Map.of("rows", orders, "total", total);
     }
 
+    public Map<String, Object> priceItem(com.ruoyi.metal.catalog.CalculationRequest request, Long factoryId) {
+        var item = new LinkedHashMap<>(quotes.calculate(request, factoryId));
+        if (!Boolean.TRUE.equals(item.get("pricingEnabled"))) {
+            throw new ServiceException("请选择加工类型");
+        }
+        return item;
+    }
+
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.REPEATABLE_READ)
-    public Map<String, Object> saveQuotation(QuotationSaveRequest input) {
+    public Map<String, Object> saveQuotation(QuotationSaveRequest input, java.util.function.Supplier<List<Map<String, Object>>> priceItems) {
         scope.lockFactories(List.of(input.factoryId()));
         long actor=SecurityUtils.getUserId();
-        boolean legacy=input.items().stream().allMatch(i->i.processingType()==null&&i.powderWeight()==null&&i.nonPowderWeight()==null&&i.lossWeight()==null);
-        String canonical=legacy?input.factoryId()+":"+input.items().stream().map(i->i.category()+":"+i.quantity()+":"+new TreeMap<>(i.dimensions())).toList():
-            "v2:"+JSON.toJSONString(Arrays.asList(input.factoryId(),input.items().stream().map(i->Arrays.asList(i.category(),i.metalTypeId(),i.productType(),i.quantity(),new TreeMap<>(i.dimensions()),i.processingType(),i.powderWeight(),i.nonPowderWeight(),i.lossWeight())).toList()));
+        String canonical="v3:"+JSON.toJSONString(Arrays.asList(input.factoryId(),input.items().stream().map(i->Arrays.asList(i.category(),i.metalTypeId(),i.productType(),i.quantity(),new TreeMap<>(i.dimensions()),i.processingType(),i.lossRate(),i.weight(),i.feeUnit(),i.processingPrice(),i.metalPrice(),i.advanceWeight())).toList()));
         String fingerprint=hash(canonical.getBytes(StandardCharsets.UTF_8));
         var mappings=jdbc.queryForList("SELECT quote_id,request_hash,request_actor FROM metal_quotation_request WHERE request_id=?",input.requestId());
         if(!mappings.isEmpty())return replay(mappings.get(0),fingerprint,actor);
         var original=jdbc.queryForList("SELECT quote_id,request_hash,request_actor FROM metal_saved_quotation WHERE request_id=?",input.requestId());
         if(!original.isEmpty())return replay(original.get(0),fingerprint,actor);
-        if(legacy)throw new ServiceException("新报价单必须选择加工类型并填写重量");
-        List<Map<String,Object>> items=new ArrayList<>();BigDecimal total=new BigDecimal("0.00");
-        for(int index=0;index<input.items().size();index++){
-            Map<String,Object> item;
-            try{item=new LinkedHashMap<>(quotes.calculate(input.items().get(index),input.factoryId()));if(!Boolean.TRUE.equals(item.get("pricingEnabled")))throw new ServiceException("请选择加工类型");}
-            catch(ServiceException e){throw new ServiceException("第"+(index+1)+"项商品："+e.getMessage(),e.getCode());}
-            item.put("dimensionFields",ProductGeometry.FIELDS.get(item.get("productType").toString()).stream().map(key->Map.of("key",key,"label",ProductGeometry.label(item.get("productType").toString(),key),"unit","angle".equals(key)?"°":"cm")).toList());
+        List<Map<String, Object>> items = priceItems.get();
+        BigDecimal total = new BigDecimal("0.00");
+        for (var item : items) {
+            item.put("dimensionFields",ProductGeometry.fields(item.get("productType").toString(),(Map<?,?>)item.get("dimensions")).stream().filter(key->((Map<?,?>)item.get("dimensions")).containsKey(key)).map(key->Map.of("key",key,"label",ProductGeometry.label(item.get("productType").toString(),key),"unit",ProductGeometry.unit(key))).toList());
             item.put("diagramVersion",QuotationDiagram.VERSION);
-            items.add(item);total=BusinessDecimal.round(total.add(new BigDecimal(item.get("totalPrice").toString())));
+            total=BusinessDecimal.round(total.add(new BigDecimal(item.get("totalPrice").toString())));
         }
         // Timestamps are not business inputs: exclude them from the long-lived reuse signature.
         List<Map<String,Object>> signing=new ArrayList<>();
@@ -189,7 +194,7 @@ public class DashboardService {
         if(!fingerprint.equals(row.get("request_hash"))||actor!=((Number)row.get("request_actor")).longValue())throw new ServiceException("同一请求标识不能保存不同报价内容或更换操作者",409);
         var result=new LinkedHashMap<>(quotation(((Number)row.get("quote_id")).longValue()));result.put("reused",true);return result;
     }
-    static String hash(byte[] bytes){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
+    static String hash(byte[] bytes){return DigestUtils.sha256Hex(bytes);}
     private static Object canonical(Object value){if(value instanceof Map<?,?> map){var sorted=new TreeMap<String,Object>();map.forEach((k,v)->sorted.put(k.toString(),canonical(v)));return sorted;}if(value instanceof List<?> list)return list.stream().map(DashboardService::canonical).toList();return value;}
 
     private String nextQuote() {
@@ -216,8 +221,8 @@ public class DashboardService {
         var result = new LinkedHashMap<>(values.get(0));
         scope.check(Long.valueOf(result.get("factoryId").toString()));
         result.put("items", JSON.parseArray(result.get("items").toString()));
-        if("2".equals(String.valueOf(result.get("snapshotVersion"))))result.put("totalPrice",BusinessDecimal.display(result.get("totalPrice")));
-        if(result.get("factoryName")==null){var factories=data("SELECT factory_name name FROM metal_factory WHERE factory_id=?",result.get("factoryId"));result.put("factoryName",factories.isEmpty()?result.get("factoryId"):factories.get(0).get("name"));}
+        result.put("totalPrice",BusinessDecimal.display(result.get("totalPrice")));
+        if(result.get("factoryName")==null)throw new ServiceException("报价单工厂快照缺失");
         return result;
     }
 
@@ -230,15 +235,14 @@ public class DashboardService {
         if(quoteNo!=null&&!quoteNo.isBlank()){where+=" AND q.quote_no LIKE ? ESCAPE '!'";args.add(com.ruoyi.metal.catalog.ListQuery.pattern(quoteNo.strip()));}
         Long count=jdbc.queryForObject("SELECT COUNT(*) FROM metal_saved_quotation q"+where,Long.class,args.toArray());
         args.add(pageSize);args.add((long)(pageNum-1)*pageSize);
-        var rows=data("SELECT CAST(q.quote_id AS CHAR) id,q.quote_no quoteNo,CAST(q.factory_id AS CHAR) factoryId,COALESCE(q.factory_name_snapshot,f.factory_name) factoryName,q.category_labels categories,CAST(q.total_price AS CHAR) totalPrice,q.snapshot_version snapshotVersion,DATE_FORMAT(q.create_time,'%Y-%m-%d %H:%i:%s') createTime FROM metal_saved_quotation q JOIN metal_factory f ON f.factory_id=q.factory_id"+where+" ORDER BY q.create_time DESC,q.quote_id DESC LIMIT ? OFFSET ?",args.toArray());
-        rows.forEach(row->{if("2".equals(String.valueOf(row.get("snapshotVersion"))))row.put("totalPrice",BusinessDecimal.display(row.get("totalPrice")));});
+        var rows=data("SELECT CAST(q.quote_id AS CHAR) id,q.quote_no quoteNo,CAST(q.factory_id AS CHAR) factoryId,q.factory_name_snapshot factoryName,q.category_labels categories,CAST(q.total_price AS CHAR) totalPrice,q.snapshot_version snapshotVersion,DATE_FORMAT(q.create_time,'%Y-%m-%d %H:%i:%s') createTime FROM metal_saved_quotation q"+where+" ORDER BY q.create_time DESC,q.quote_id DESC LIMIT ? OFFSET ?",args.toArray());
+        rows.forEach(row->row.put("totalPrice",BusinessDecimal.display(row.get("totalPrice"))));
         return Map.of("rows",rows,"total",count);
     }
     public byte[] quotationImage(Long id,int index){
         var quote=quotation(id);var items=(List<?>)quote.get("items");if(index<1||index>items.size())throw new ServiceException("报价明细不存在");
-        if(!"2".equals(String.valueOf(quote.get("snapshotVersion"))))throw new ServiceException("旧报价请使用原尺寸模板");
         var rows=jdbc.query("SELECT image_png FROM metal_quotation_image WHERE quote_id=? AND item_index=?",(rs,n)->rs.getBytes(1),id,index);
-        if(rows.isEmpty())throw new ServiceException("报价规格图片缺失，请核对历史记录");return rows.get(0);
+        if(rows.isEmpty())throw new ServiceException("报价规格图片缺失");return rows.get(0);
     }
 
     /**

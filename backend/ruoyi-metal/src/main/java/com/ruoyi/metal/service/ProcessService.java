@@ -24,8 +24,17 @@ public class ProcessService extends FactoryCatalogService<ProcessRecord> {
     @Override
     protected void prepare(ProcessRecord form, ProcessRecord previous) {
         super.prepare(form,previous);
-        scope.requireCatalog("process-type",form.getProcessType()==null?null:form.getProcessType().longValue(),form.getFactoryId());
-        ProcessTypeService.requireType(jdbc, form.getProcessType());
+        if (form.getProcessType() == null && previous != null) form.setProcessType(previous.getProcessType());
+        if (form.getProcessType() == null && form.getName() != null && ProcessTypeService.BUILTIN_CODES.containsKey(form.getName())) {
+            var types = jdbc.queryForList("SELECT type_id FROM metal_process_type WHERE factory_id=? AND builtin_code=?",
+                    Integer.class, form.getFactoryId(), ProcessTypeService.BUILTIN_CODES.get(form.getName()));
+            if (types.size() != 1) throw new ServiceException("本厂内置工序规则缺失或重复，请核对后重试");
+            form.setProcessType(types.get(0));
+        }
+        if (form.getProcessType() != null) {
+            scope.requireCatalog("process-type", form.getProcessType().longValue(), form.getFactoryId());
+            ProcessTypeService.requireType(jdbc, form.getProcessType());
+        }
         storage.prepareCatalog("process", form);
     }
 

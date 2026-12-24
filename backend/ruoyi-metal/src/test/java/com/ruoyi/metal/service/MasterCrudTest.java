@@ -43,8 +43,8 @@ class MasterCrudTest {
                 QuoteRuleService quoteRules=mock(QuoteRuleService.class);QuoteRule rule=new QuoteRule();rule.setPiValue(new java.math.BigDecimal("3.141592653589793"));when(quoteRules.get()).thenReturn(rule);when(quoteRules.metalName(any())).thenReturn("铱");when(quoteRules.pi(any())).thenReturn(rule.getPiValue());when(quoteRules.volumeRuleForMetal(any())).thenReturn(Map.of("piValue","3.14","curvedBottomFactor","1.03"));
                 service = new ProductService(m, scope, FactoryCatalogTestFixtures.productTypes(jdbc),quoteRules,mock(StorageConfigurationService.class));
                 ProductRecord p = new ProductRecord();p.setFactoryId(7L); p.setName("Product"); p.setCode("P");
-                p.setCategory("铱环");p.setMetalTypeId(1L);p.setProductType("环");p.setCalculationVersion(2);
-                p.setDimensions(Map.of("outerDiameter", "12", "innerDiameter", "10", "thickness", "2")); form = p;
+                p.setCategory("铱环形靶材/环");p.setMetalTypeId(1L);p.setProductType("环形靶材/环");p.setWeight(java.math.BigDecimal.ONE);p.setCalculationVersion(2);
+                p.setDimensions(Map.of("wallThickness", "1", "innerDiameter", "10", "thickness", "2")); form = p;
             }
             case LINE -> {
                 LineMapper m = mock(LineMapper.class); mapper = m;
@@ -53,10 +53,9 @@ class MasterCrudTest {
             }
             case MATERIAL -> {
                 when(jdbc.queryForList(contains("FROM metal_type WHERE"), any(Object[].class))).thenReturn(List.of(Map.of("metal_type_id", 1L)));
-                when(jdbc.queryForList(contains("FROM metal_material_type"), eq(String.class), eq(7L), anyString())).thenAnswer(i->"粉料".equals(i.getArgument(3,String.class))?List.of("粉料"):List.of());
                 MaterialMapper m = mock(MaterialMapper.class); mapper = m;
                 service = new MaterialService(m, scope, jdbc, mock(StorageConfigurationService.class));
-                MaterialRecord r = new MaterialRecord();r.setFactoryId(7L); r.setStorageConfiguration(Map.of("form","UNTREATED","measurementMode","WEIGHT")); r.setCode("M"); r.setMaterialType("粉料");r.setMetalTypeId(1L); form = r;
+                MaterialRecord r = new MaterialRecord();r.setFactoryId(7L); r.setStorageConfiguration(Map.of("form","UNTREATED","measurementMode","WEIGHT")); r.setCode("M"); r.setName("粉料");r.setMetalTypeId(1L); form = r;
             }
             case PROCESS -> {
                 when(jdbc.queryForObject(contains("metal_process_type"), eq(Integer.class), eq(1))).thenReturn(1);
@@ -80,7 +79,7 @@ class MasterCrudTest {
     }
     @ParameterizedTest @EnumSource(Kind.class) void duplicateCreateIsBusinessError(Kind kind) {
         setup(kind); when(mapper.insert(form)).thenThrow(new DuplicateKeyException("duplicate"));
-        assertThrows(ServiceException.class, () -> service.create(form));
+        assertThrows(DuplicateKeyException.class, () -> service.create(form));
     }
     @ParameterizedTest @EnumSource(Kind.class) void listAndDetailReturnRecords(Kind kind) {
         setup(kind); form.setId(9L); when(mapper.listFiltered(isNull(),any())).thenReturn(List.of(form)); when(mapper.detail(9L)).thenReturn(form);
@@ -115,7 +114,7 @@ class MasterCrudTest {
     @ParameterizedTest @EnumSource(Kind.class) void duplicateEditIsBusinessError(Kind kind) {
         setup(kind); form.setId(9L); form.setVersion(0); when(mapper.lock(9L)).thenReturn(form);
         when(mapper.update(form)).thenThrow(new DuplicateKeyException("duplicate"));
-        assertThrows(ServiceException.class, () -> service.edit(form));
+        assertThrows(DuplicateKeyException.class, () -> service.edit(form));
     }
     @ParameterizedTest @EnumSource(Kind.class) void deleteDeduplicatesAndUsesAuditUser(Kind kind) {
         setup(kind); form.setId(9L); if (form instanceof LineRecord l) l.setFactoryId(null);
@@ -137,12 +136,12 @@ class MasterCrudTest {
     @Test void invalidProductDimensionsNeverInsert() {
         setup(Kind.PRODUCT); ProductRecord p = (ProductRecord)form;
         for (String value : List.of("0", "-1", "abc", "1.1234567", "100000000000000")) {
-            p.setDimensions(Map.of("outerDiameter",value,"innerDiameter","10","thickness","2"));
+            p.setDimensions(Map.of("wallThickness",value,"innerDiameter","10","thickness","2"));
             assertThrows(ServiceException.class, () -> service.create(p));
         }
-        p.setDimensions(Map.of("outerDiameter","10","innerDiameter","10","thickness","2"));
+        p.setDimensions(Map.of("wallThickness","0","innerDiameter","10","thickness","2"));
         assertThrows(ServiceException.class, () -> service.create(p));
-        p.setDimensions(Map.of("outerDiameter","12","innerDiameter","10","thickness","2","length","1"));
+        p.setDimensions(Map.of("wallThickness","1","innerDiameter","10","thickness","2","length","1"));
         assertThrows(ServiceException.class, () -> service.create(p)); verify(mapper,never()).insert(any());
     }
     @Test void duplicateAndMissingProductProcessesNeverInsert() {
@@ -173,14 +172,14 @@ class MasterCrudTest {
         verify(mapper,never()).insert(any());
     }
     @Test void lineListUsesCurrentFactoryAndDetailEnforcesScope() {
-        setup(Kind.LINE); when(scope.currentFactory()).thenReturn(7L); when(mapper.list(7L)).thenReturn(List.of());
-        assertTrue(service.list().isEmpty()); verify(mapper).list(7L);
+        setup(Kind.LINE); when(scope.currentFactory()).thenReturn(7L); when(mapper.listFiltered(eq(7L),any())).thenReturn(List.of());
+        assertTrue(service.list().isEmpty()); verify(mapper).listFiltered(eq(7L),any());
         when(scope.isAdmin()).thenReturn(false); when(mapper.detail(9L)).thenReturn(form);
         doThrow(new ServiceException("Forbidden",403)).when(scope).check(7L);
         assertThrows(ServiceException.class, () -> service.detail(9L)); verifyNoInteractions(jdbc);
     }
-    @Test void invalidMaterialTypeNeverInsert() {
-        setup(Kind.MATERIAL); ((MaterialRecord)form).setMaterialType("invalid");
+    @Test void missingMetalTypeNeverInsertsMaterial() {
+        setup(Kind.MATERIAL); ((MaterialRecord)form).setMetalTypeId(null);
         assertThrows(ServiceException.class, () -> service.create(form)); verifyNoInteractions(mapper);
     }
 }

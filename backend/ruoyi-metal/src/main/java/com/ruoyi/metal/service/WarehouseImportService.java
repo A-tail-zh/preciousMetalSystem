@@ -30,16 +30,67 @@ import java.util.*;import java.math.BigDecimal;import org.springframework.stereo
  public record Input(Long factoryId,Long warehouseId,String type,Long workOrderId,Long itemId,Long processId,List<Line> lines,Map<String,Object> file,Long batchId){public Input(Long factoryId,Long warehouseId,String type,Long workOrderId,Long itemId,Long processId,List<Line> lines,Map<String,Object> file){this(factoryId,warehouseId,type,workOrderId,itemId,processId,lines,file,null);}}
  private Map<String,Object> one(String query,Object...args){var rows=jdbc.queryForList(query,args);if(rows.isEmpty())throw new ServiceException("关联记录不存在或已停用");return rows.get(0);}
  private Long id(Object value){return value==null?null:Long.valueOf(value.toString());}
- @Transactional(rollbackFor=Exception.class) public List<Map<String,Object>> preview(Input input){return inspect(input);}
- // Pure validation reused inside a caller-owned snapshot/transaction; do not mark collected field errors rollback-only.
- @Transactional(rollbackFor=Exception.class) public List<Map<String,Object>> previewNewBatch(Input input){return inspectNewBatch(input);}
- List<Map<String,Object>> inspectNewBatch(Input input){
-  if(!"PRODUCTION_OUT".equals(input.type())||input.batchId()!=null)throw new ServiceException("新批导入须选择生产出库且不关联旧批次");
-  scope.check(input.factoryId());new ContinuousBatchPlanning(jdbc,scope).requireNew(input.itemId(),input.processId());return inspect(input,true);
+ public final class Inspection {
+  private final Input input;
+  private final boolean newBatch;
+  private final Map<Integer, Map<String,Object>> traces;
+  private int sheetRow;
+  private List<Integer> relatedRows = List.of();
+
+  private Inspection(Input input, boolean newBatch, Map<Integer, Map<String,Object>> traces) {
+   this.input = input;
+   this.newBatch = newBatch;
+   this.traces = traces;
+  }
+  public List<Map<String,Object>> readRows() {
+   return inspect(this);
+  }
+  public int sheetRow() {
+   return relatedRows.isEmpty() ? sheetRow : relatedRows.get(0);
+  }
+  public String errorMessage(String detail, java.util.function.IntUnaryOperator displayRow) {
+   if (!relatedRows.isEmpty()) {
+    return "第" + relatedRows.stream().map(displayRow::applyAsInt).toList() + "行，" + detail;
+   }
+   return sheetRow == 0 ? detail : "第" + displayRow.applyAsInt(sheetRow) + "行：" + detail;
+  }
  }
- List<Map<String,Object>> inspect(Input input){return inspect(input,false);}
- private List<Map<String,Object>> inspect(Input input,boolean newBatch){
-  input=new Input(input.factoryId(),input.warehouseId(),input.type(),input.workOrderId(),input.itemId(),input.processId(),WarehousePrecision.lines(input.lines()),input.file(),input.batchId());
+ @FunctionalInterface
+ public interface Reader {
+  Result read(Inspection inspection);
+ }
+ public record Result(List<Map<String,Object>> rows, int sheetRow, String error, Integer code) {
+  public List<Map<String,Object>> requireRows() {
+   if (error != null) {
+    throw new ServiceException(error, code);
+   }
+   return rows;
+  }
+ }
+ @Transactional(readOnly=true)
+ public List<Map<String,Object>> preview(Input input, boolean newBatch, Reader reader) {
+  return reader.read(new Inspection(input, newBatch, null)).requireRows();
+ }
+ Result inspectGroup(Input input, boolean newBatch, Map<Integer, Map<String,Object>> traces, Reader reader) {
+  return reader.read(new Inspection(input, newBatch, traces));
+ }
+ private List<Map<String,Object>> inspect(Inspection inspection) {
+  Input input = inspection.input;
+  boolean newBatch = inspection.newBatch;
+  if (newBatch) {
+   if (!"PRODUCTION_OUT".equals(input.type()) || input.batchId() != null) {
+    throw new ServiceException("新批导入须选择生产出库且不关联旧批次");
+   }
+   scope.check(input.factoryId());
+   new ContinuousBatchPlanning(jdbc,scope).requireNew(input.itemId(),input.processId());
+  }
+  List<Line> normalized = new ArrayList<>(input.lines().size());
+  for (Line line : input.lines()) {
+   inspection.sheetRow = normalized.size() + 2;
+   normalized.add(WarehousePrecision.line(line));
+  }
+  inspection.sheetRow = 0;
+  input=new Input(input.factoryId(),input.warehouseId(),input.type(),input.workOrderId(),input.itemId(),input.processId(),normalized,input.file(),input.batchId());
   scope.check(input.factoryId());if(!Set.of("PRODUCTION_OUT","PRODUCT_OUT","EXCHANGE_OUT","SEMI_OUT","RAW_IN","RAW_PROCESS_IN","FINISHED_IN","SEMI_IN","PROCESS_RAW_RETURN","RAW_RETURN","SEMI_RETURN","PRODUCT_RETURN").contains(input.type()))throw new ServiceException("请选择有效单据类型");
   var warehouse=one("SELECT factory_id,status FROM metal_warehouse WHERE warehouse_id=? AND del_flag='0'",input.warehouseId());if(!Objects.equals(id(warehouse.get("factory_id")),input.factoryId())||!"0".equals(warehouse.get("status")))throw new ServiceException("库房不属于本厂或已停用",403);
   if(input.workOrderId()!=null&&!Set.of("PRODUCTION_OUT","RAW_RETURN","SEMI_RETURN","PROCESS_RAW_RETURN","FINISHED_IN","SEMI_IN","RAW_PROCESS_IN").contains(input.type()))throw new ServiceException("该单据类型不能绑定生产工单");
@@ -56,14 +107,15 @@ import java.util.*;import java.math.BigDecimal;import org.springframework.stereo
   Map<Long,BigDecimal> returnedWeights=new HashMap<>();Map<Long,Long> returnedQuantities=new HashMap<>();
   var inputStocks=new LinkedHashMap<Long,Map<String,Object>>();var returnSources=new LinkedHashMap<Long,Map<String,Object>>();
   boolean outgoing=input.type().endsWith("OUT"),returning=Set.of("RAW_RETURN","SEMI_RETURN","PRODUCT_RETURN").contains(input.type());
-  for(int index=0;index<input.lines().size();index++){var line=input.lines().get(index);try{
+  for(int index=0;index<input.lines().size();index++){var line=input.lines().get(index);inspection.sheetRow = index + 2;
    if(outgoing&&line.inventoryId()!=null&&!inputStocks.containsKey(line.inventoryId())){var source=new LinkedHashMap<>(one("SELECT * FROM metal_inventory WHERE inventory_id=? AND del_flag='0'",line.inventoryId()));source.put("inventory_id",line.inventoryId());inputStocks.put(line.inventoryId(),source);}
    if(returning&&line.sourceLineId()!=null&&!returnSources.containsKey(line.sourceLineId())){var source=new LinkedHashMap<>(one("SELECT l.*,o.factory_id,o.status,o.type,o.batch_id FROM metal_warehouse_order_line l JOIN metal_warehouse_order o ON o.order_id=l.order_id WHERE l.line_id=?",line.sourceLineId()));source.put("line_id",line.sourceLineId());returnSources.put(line.sourceLineId(),source);}
-  }catch(ServiceException e){throw new ServiceException("第"+(index+2)+"行："+e.getMessage(),e.getCode());}}
+  }
+  inspection.sheetRow = 0;
   var measuredSources=new ArrayList<Map<String,Object>>(inputStocks.values());measuredSources.addAll(returnSources.values());InventoryMeasurement.enrich(jdbc,measuredSources);
   Map<String,Object> outputBatch=null;int outputVersion=0;String rawOutputMode="WEIGHT";
   if(binding!=null&&Set.of("SEMI_IN","FINISHED_IN","RAW_PROCESS_IN").contains(input.type())){outputBatch=new LinkedHashMap<>(step);outputBatch.putAll(one("SELECT * FROM metal_process_batch WHERE batch_id=?",binding));outputBatch.put("batch_id",binding);if("RAW_PROCESS_IN".equals(input.type())){String snapshot=jdbc.queryForObject("SELECT CAST(product_snapshot AS CHAR) FROM metal_work_order_item WHERE item_id=?",String.class,input.itemId());var saved=JSON.parseObject(Objects.toString(snapshot,"{}"));outputVersion=saved.getIntValue("measurementPolicyVersion");rawOutputMode=InventoryMeasurement.outputMode(jdbc,outputBatch,"RAW");}}
-  for(Line line:input.lines()){n++;try{
+  for(Line line:input.lines()){n++;inspection.sheetRow = n;
    if(recovery!=null){ProcessRawReturnService.validateLine(line,(String)recovery.get("customer"));recoveryDraft=recoveryDraft.add(line.netWeight());ProcessRawReturnService.require(new BigDecimal(recovery.get("remainingWeight").toString()),recoveryDraft);}
    if(line.netWeight().signum()<0||(!"RAW_RETURN".equals(input.type())&&line.netWeight().signum()==0)||line.quantity()!=null&&(line.quantity()<0||line.quantity()>1000000))throw new ServiceException("RAW_RETURN".equals(input.type())?"净重不能小于0，数量须在合法范围内":"净重须大于0，数量须在合法范围内");
    if(line.grossWeight()!=null){BigDecimal impurity=line.impurity()==null?BigDecimal.ZERO:line.impurity();if(impurity.compareTo(line.grossWeight())>0||line.grossWeight().subtract(impurity).compareTo(line.netWeight())!=0)throw new ServiceException("净重须等于毛重减杂质");}
@@ -72,7 +124,7 @@ import java.util.*;import java.math.BigDecimal;import org.springframework.stereo
     if(input.type().equals("PRODUCTION_OUT")){ProcessingInputService.require(jdbc,source,step);if(ProcessingPolicy.v2(step)&&category.equals("RAW")&&!RawPlanService.internalInput(jdbc,line.inventoryId(),input.itemId())){externalRawDraft=externalRawDraft.add(line.netWeight());RawPlanService.requireCapacity(jdbc,input.itemId(),externalRawDraft,null);}}
     if(input.type().equals("PRODUCTION_OUT")&&category.equals("RAW")&&(line.releaseId()!=null||line.skipPermitId()!=null||line.skipPermitVersion()!=null))throw new ServiceException("原料领料不能关联半成品释放或工艺跳步许可");
     BigDecimal outWeight=outgoingWeights.merge(line.inventoryId(),line.netWeight(),BigDecimal::add);long outQty=outgoingPieces.merge(line.inventoryId(),line.quantity()==null?0:(line.quantity()==null?0:line.quantity()),Long::sum);var reservedStock=WarehouseReservations.stock(jdbc,line.inventoryId());WarehouseFlowRules.available(new BigDecimal(source.get("net_weight").toString()),id(source.get("quantity")),WarehouseReservations.d(reservedStock.get("weight")),WarehouseReservations.n(reservedStock.get("quantity")),outWeight,outQty,InventoryMeasurement.weight(source));
-    if(input.type().equals("PRODUCTION_OUT")&&category.equals("SEMI")){var target=new HashMap<String,Object>(step);target.put("item_id",input.itemId());target.put("work_order_id",input.workOrderId());target.put("sequence_no",step.get("sequence_no"));semi.validateSource(source,target,line.releaseId(),line.skipPermitId(),line.skipPermitVersion());var origin=semi.sourceBatch(source);var trace=policy.decide(origin,target,line.skipPermitId(),line.skipPermitVersion());String profile=JSON.toJSONString(new java.util.TreeMap<>(Map.of("processed",trace.get("processed"),"skipped",trace.get("skipped"))));RouteExecutionRules.sameProfile(importProfile,profile);importProfile=profile;if(binding!=null)RouteExecutionRules.sameProfile(policy.existingProfile(binding,target,-1),profile);for(long seq:(List<Long>)trace.get("newSkipped")){long pending=skippedDraft.merge(seq,(line.quantity()==null?0:line.quantity()),Long::sum);long local=jdbc.queryForObject("SELECT COALESCE(SUM(CASE WHEN status='SETTLED' THEN completed_quantity ELSE planned_quantity END),0) FROM metal_process_batch WHERE item_id=? AND sequence_no=? AND status IN ('OPEN','SETTLED')",Long.class,input.itemId(),seq);long planned=jdbc.queryForObject("SELECT quantity FROM metal_work_order_item WHERE item_id=?",Long.class,input.itemId());RouteExecutionRules.capacity(planned,local,0,semi.credit(input.itemId(),seq),pending+importedExternal);}if(line.releaseId()!=null){if(!InventoryMeasurement.weight(source))importedExternal+=line.quantity()==null?0:line.quantity();if(!InventoryMeasurement.weight(source)&&importedExternal>semi.entryCapacity(input.itemId(),id(step.get("sequence_no"))))throw new ServiceException("导入外部半成品接入超过前置步骤可用件数");var available=releaseBalances.computeIfAbsent(line.releaseId(),semi::availableRelease);BusinessDecimal.requireCompatibleBalance(SemiFlowService.dec(available.get("available_weight")),"释放记录#"+line.releaseId());releaseRows.computeIfAbsent(line.releaseId(),key->new ArrayList<>()).add(n);long rq=releasePieces.merge(line.releaseId(),(line.quantity()==null?0:line.quantity()),Long::sum);BigDecimal rw=releaseWeights.merge(line.releaseId(),line.netWeight(),BigDecimal::add);if((!InventoryMeasurement.weight(source)&&rq>SemiFlowService.num(available.get("available_quantity")))||rw.compareTo(SemiFlowService.dec(available.get("available_weight")))>0)throw new ServiceException("导入合计超过已释放可领额度");}}else if(!input.type().equals("PRODUCTION_OUT"))semi.guardStock(line.inventoryId());
+    if(input.type().equals("PRODUCTION_OUT")&&category.equals("SEMI")){var target=new HashMap<String,Object>(step);target.put("item_id",input.itemId());target.put("work_order_id",input.workOrderId());target.put("sequence_no",step.get("sequence_no"));semi.validateSource(source,target,line.releaseId(),line.skipPermitId(),line.skipPermitVersion());var origin=semi.sourceBatch(source);var trace=policy.decide(origin,target,line.skipPermitId(),line.skipPermitVersion());if (inspection.traces != null) { inspection.traces.put(n - 2, trace); } String profile=JSON.toJSONString(new java.util.TreeMap<>(Map.of("processed",trace.get("processed"),"skipped",trace.get("skipped"))));RouteExecutionRules.sameProfile(importProfile,profile);importProfile=profile;if(binding!=null)RouteExecutionRules.sameProfile(policy.existingProfile(binding,target,-1),profile);for(long seq:(List<Long>)trace.get("newSkipped")){long pending=skippedDraft.merge(seq,(line.quantity()==null?0:line.quantity()),Long::sum);long local=jdbc.queryForObject("SELECT COALESCE(SUM(CASE WHEN status='SETTLED' THEN completed_quantity ELSE planned_quantity END),0) FROM metal_process_batch WHERE item_id=? AND sequence_no=? AND status IN ('OPEN','SETTLED')",Long.class,input.itemId(),seq);long planned=jdbc.queryForObject("SELECT quantity FROM metal_work_order_item WHERE item_id=?",Long.class,input.itemId());RouteExecutionRules.capacity(planned,local,0,semi.credit(input.itemId(),seq),pending+importedExternal);}if(line.releaseId()!=null){if(!InventoryMeasurement.weight(source))importedExternal+=line.quantity()==null?0:line.quantity();if(!InventoryMeasurement.weight(source)&&importedExternal>semi.entryCapacity(input.itemId(),id(step.get("sequence_no"))))throw new ServiceException("导入外部半成品接入超过前置步骤可用件数");var available=releaseBalances.computeIfAbsent(line.releaseId(),semi::availableRelease);BusinessDecimal.requireCompatibleBalance(SemiFlowService.dec(available.get("available_weight")),"释放记录#"+line.releaseId());releaseRows.computeIfAbsent(line.releaseId(),key->new ArrayList<>()).add(n);long rq=releasePieces.merge(line.releaseId(),(line.quantity()==null?0:line.quantity()),Long::sum);BigDecimal rw=releaseWeights.merge(line.releaseId(),line.netWeight(),BigDecimal::add);if((!InventoryMeasurement.weight(source)&&rq>SemiFlowService.num(available.get("available_quantity")))||rw.compareTo(SemiFlowService.dec(available.get("available_weight")))>0)throw new ServiceException("导入合计超过已释放可领额度");}}else if(!input.type().equals("PRODUCTION_OUT"))semi.guardStock(line.inventoryId());
 
    }else if(ret){if(line.sourceLineId()==null||line.inventoryId()!=null)throw new ServiceException("还库须填写原出库明细ID");source=returnSources.get(line.sourceLineId());if(!Objects.equals(id(source.get("factory_id")),input.factoryId()))throw new ServiceException("来源出库不属于本厂",403);if(!"POSTED".equals(source.get("status")))throw new ServiceException("来源出库已冲销");if(input.type().equals("RAW_RETURN")&&(!"PRODUCTION_OUT".equals(source.get("type"))||binding==null||!binding.equals(id(source.get("batch_id")))))throw new ServiceException("原料还库须关联同批次生产领料");if(input.type().equals("PRODUCT_RETURN")&&!"PRODUCT_OUT".equals(source.get("type")))throw new ServiceException("成品退还须关联产品出库");if(input.type().equals("SEMI_RETURN")&&(!"PRODUCTION_OUT".equals(source.get("type"))||binding==null||!binding.equals(id(source.get("batch_id")))))throw new ServiceException("半成品还库须关联同批次生产领料");category=source.get("category").toString();reference=id(source.get("reference_id"));batch=source.get("batch_no").toString();choice=line.sourceLineId();if(category.equals("RAW")||input.type().equals("SEMI_RETURN")){var original=one("SELECT warehouse_id FROM metal_inventory WHERE inventory_id=?",source.get("inventory_id"));if(!input.warehouseId().equals(id(original.get("warehouse_id"))))throw new ServiceException("原料还库须退回原出库库存所在仓库");}
     var sums=one("SELECT COALESCE(SUM(l.net_weight),0) weight,COALESCE(SUM(l.quantity),0) quantity FROM metal_warehouse_order_line l JOIN metal_warehouse_order o ON o.order_id=l.order_id WHERE l.source_line_id=? AND o.status='POSTED'",choice);BigDecimal weight=returnedWeights.merge(choice,line.netWeight(),BigDecimal::add);long qty=returnedQuantities.merge(choice,line.quantity()==null?0:(line.quantity()==null?0:line.quantity()),Long::sum);if(new BigDecimal(sums.get("weight").toString()).add(weight).compareTo(new BigDecimal(source.get("net_weight").toString()))>0||(!InventoryMeasurement.weight(source)&&id(sums.get("quantity"))+qty>id(source.get("quantity"))))throw new ServiceException("累计退还超过原出库净重或数量");if(input.type().equals("SEMI_RETURN")&&!InventoryMeasurement.weight(source))SemiFlowRules.release(id(source.get("quantity"))-id(sums.get("quantity")),new BigDecimal(source.get("net_weight").toString()).subtract(new BigDecimal(sums.get("weight").toString())),qty,weight);if(allowance!=null){RawReturnAllowance.require(new BigDecimal(source.get("net_weight").toString()).subtract(new BigDecimal(sums.get("weight").toString())).subtract(weight.subtract(line.netWeight())),allowance.remaining().subtract(importedRawReturn),line.netWeight(),allowance.status());importedRawReturn=importedRawReturn.add(line.netWeight());if("SEMI_RETURN".equals(input.type())){long returns=returnedQuantities.values().stream().mapToLong(Long::longValue).sum();long output=jdbc.queryForObject("SELECT COALESCE(SUM(l.quantity),0) FROM metal_warehouse_order o JOIN metal_warehouse_order_line l ON l.order_id=o.order_id WHERE o.batch_id=? AND o.status='POSTED' AND o.type IN ('SEMI_IN','FINISHED_IN','RAW_PROCESS_IN')",Long.class,binding);if(output>0&&!WeightStageProgressService.hasWeightInput(jdbc,binding)&&!SemiMeasurementRules.weight(one("SELECT * FROM metal_process_batch WHERE batch_id=?",binding)))WarehouseService.validateDownstreamQuantity(2,WarehouseService.eligibleSemiQuantity(jdbc,one("SELECT * FROM metal_process_batch WHERE batch_id=?",binding))-returns,output);}}
@@ -94,11 +146,26 @@ import java.util.*;import java.math.BigDecimal;import org.springframework.stereo
    if("RAW".equals(category)){if("RAW_IN".equals(input.type())){customer=new RawInventoryCustomers(jdbc).selected(input.factoryId(),line,false);customerId=line.customerId();}else if(out||ret){customerId=id(source.get("customer_id"));RawInventoryCustomers.inherited(line,customerId);}}else if(line.customerId()!=null||line.customerVersion()!=null)throw new ServiceException("仅原材料入库可选择客户档案");
    if("RAW_IN".equals(input.type())&&batch!=null&&!batch.isBlank())for(var existing:jdbc.queryForList("SELECT inventory_id FROM metal_inventory WHERE factory_id=? AND warehouse_id=? AND category='RAW' AND reference_id=? AND batch_no=? AND raw_customer_key=? AND raw_kind_key=?",input.factoryId(),input.warehouseId(),reference,batch,MaterialOwnership.rawKey(customer.get("material_ownership").toString(),input.factoryId(),customerId,customer.get("company_name").toString()),RawMaterialKinds.initial(material.get("material_type"))))new ProcessRawReturnService(jdbc,scope).guardAppend(id(existing.get("inventory_id")));
    var row=new LinkedHashMap<String,Object>();row.put("powderOrigin",line.powderOrigin());row.put("materialOwnership",customer!=null?customer.get("material_ownership"):source.get("material_ownership"));row.put("customerId",customerId==null?null:customerId.toString());row.put("customerVersion",customer==null?null:line.customerVersion());row.put("skipPermitId",line.skipPermitId()==null?null:line.skipPermitId().toString());row.put("skipPermitVersion",line.skipPermitVersion());row.put("releaseId",line.releaseId()==null?null:line.releaseId().toString());row.put("grossWeight",line.grossWeight()==null?null:line.grossWeight().toPlainString());row.put("impurity",line.impurity()==null?null:line.impurity().toPlainString());row.put("purity",line.purity()==null?null:line.purity().toPlainString());row.put("organization",customer!=null?customer.get("company_name"):recovery!=null?recovery.get("customer"):WarehouseService.normalizeOrganization(out||ret?(String)source.get("organization"):line.organization()));row.put("receivingOrganization",line.receivingOrganization());row.put("purpose",line.purpose());row.put("remark",line.remark());row.put("choiceId",choice.toString()+(line.releaseId()==null?"":":"+line.releaseId()));row.put("category",category);row.put("referenceId",reference.toString());row.put("inventoryId",line.inventoryId()==null?null:line.inventoryId().toString());row.put("sourceLineId",line.sourceLineId()==null?null:line.sourceLineId().toString());row.put("netWeight",line.netWeight().toPlainString());row.put("measurementMode",effectiveMode);row.put("effectiveMeasurementMode",effectiveMode);row.put("measurementPolicyVersion",measurementVersion);row.put("referenceQuantity",line.referenceQuantity());row.put("quantity",weightManaged&&!"RAW".equals(category)?null:quantity);row.put("batchNo",batch);row.put("code",source.get("code"));row.put("name",source.get("name"));row.put("specification",source.get("specification"));row.put("unit",weightManaged?"g":"件");if(material!=null){row.put("materialType",material.get("material_type"));row.put("metalTypeId",String.valueOf(material.get("metal_type_id")));row.put("metalTypeName",material.get("metal_type_name"));}result.add(row);
-  }catch(ServiceException e){throw new ServiceException("第"+n+"行："+e.getMessage(),e.getCode());}}
+  }
+  inspection.sheetRow = 0;
   if("PRODUCTION_OUT".equals(input.type())){var target=new LinkedHashMap<>(step);target.put("batch_id",binding);ProcessingInputService.requireBatchModes(jdbc,target,new ArrayList<>(inputStocks.values()),null);}
   if(binding!=null&&Set.of("SEMI_IN","FINISHED_IN","RAW_PROCESS_IN").contains(input.type())){var mass=RawReturnAllowance.load(jdbc,binding);if(!"OPEN".equals(mass.status()))throw new ServiceException("批次已结束，不能导入产出");SemiMeasurementRules.requireWeight(mass.remaining(),input.lines().stream().map(Line::netWeight).reduce(BigDecimal.ZERO,BigDecimal::add));}
   if(binding!=null&&"SEMI_RETURN".equals(input.type())){BigDecimal returned=input.lines().stream().map(Line::netWeight).reduce(BigDecimal.ZERO,BigDecimal::add);long outputs=jdbc.queryForObject("SELECT COUNT(DISTINCT "+BatchOutputQueries.actionKey("o")+") FROM metal_warehouse_order o WHERE batch_id=? AND status='POSTED' AND type IN ('SEMI_IN','FINISHED_IN','RAW_PROCESS_IN')",Long.class,binding);if(outputs>0)SemiMeasurementRules.requireIntermediateInput(id(step.get("sequence_no")),WeightStageProgressService.semiInput(jdbc,binding).subtract(returned));}
-  for(var entry:releaseRows.entrySet()){long releaseId=entry.getKey();var available=releaseBalances.get(releaseId);try{if(SemiMeasurementRules.weight(available))SemiMeasurementRules.requireWeight(SemiFlowService.dec(available.get("available_weight")),releaseWeights.get(releaseId));else SemiFlowRules.release(SemiFlowService.num(available.get("available_quantity")),SemiFlowService.dec(available.get("available_weight")),releasePieces.get(releaseId),releaseWeights.get(releaseId));}catch(ServiceException e){throw new ServiceException("第"+entry.getValue()+"行，释放记录"+releaseId+"：全部件数与全部净重须同时领完；可用"+available.get("available_quantity")+"件 / "+SemiFlowService.dec(available.get("available_weight")).setScale(6).toPlainString()+"g。"+e.getMessage(),e.getCode());}}
+  for (var entry : releaseRows.entrySet()) {
+   long releaseId = entry.getKey();
+   var available = releaseBalances.get(releaseId);
+   BigDecimal weight = SemiFlowService.dec(available.get("available_weight"));
+   long pieces = SemiFlowService.num(available.get("available_quantity"));
+   String error = SemiMeasurementRules.weight(available)
+       ? SemiMeasurementRules.weightError(weight, releaseWeights.get(releaseId))
+       : SemiFlowRules.releaseError(pieces, weight, releasePieces.get(releaseId), releaseWeights.get(releaseId));
+   if (error != null) {
+    inspection.relatedRows = entry.getValue();
+    throw new ServiceException("释放记录" + releaseId
+        + "：全部件数与全部净重须同时领完；可用" + available.get("available_quantity") + "件 / "
+        + weight.setScale(6).toPlainString() + "g。" + error);
+   }
+  }
   return result;
  }
 }

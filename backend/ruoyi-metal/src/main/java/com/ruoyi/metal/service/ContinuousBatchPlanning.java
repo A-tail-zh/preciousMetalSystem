@@ -74,17 +74,32 @@ public class ContinuousBatchPlanning {
         scope.requireCatalog(row.get("material_id")!=null?"material":"product",n(row.get("material_id")!=null?row.get("material_id"):row.get("product_id")),factory);
         return summary(row);
     }
-    int newQuantity(long factory,long work,long item,long process,Integer requested){
-        var row=target(factory,work,item,process);var plan=summary(row);
-        if(!Boolean.TRUE.equals(plan.get("canCreate")))throw new ServiceException(String.valueOf(plan.get("blockedReason")));
-        if("WEIGHT".equals(plan.get("measurementMode"))){
-            int placeholder="RAW".equals(row.get("output_stage"))||"RAW_PROCESSING".equals(row.get("task_type"))?0:1;
-            if(requested!=null&&requested!=placeholder)throw new ServiceException("重量工序不填写有效计划件数");
-            return placeholder;
+    record PlannedQuantity(int quantity, String error) {}
+
+    PlannedQuantity inspectNewQuantity(long factory, long work, long item, long process, Integer requested) {
+        var row = target(factory, work, item, process);
+        var plan = summary(row);
+        if (!Boolean.TRUE.equals(plan.get("canCreate"))) {
+            return new PlannedQuantity(0, String.valueOf(plan.get("blockedReason")));
         }
-        if(requested==null)requested=Math.toIntExact(n(plan.get("availableQuantity")));
-        if(requested<1||requested>1000000||requested>n(plan.get("availableQuantity")))throw new ServiceException("本次计划件数须为正整数，且不能超过工序剩余可安排件数");
-        return requested;
+        if ("WEIGHT".equals(plan.get("measurementMode"))) {
+            int placeholder = "RAW".equals(row.get("output_stage")) || "RAW_PROCESSING".equals(row.get("task_type")) ? 0 : 1;
+            return new PlannedQuantity(placeholder, requested != null && requested != placeholder ? "重量工序不填写有效计划件数" : null);
+        }
+        long available = n(plan.get("availableQuantity"));
+        long quantity = requested == null ? available : requested;
+        if (quantity < 1 || quantity > 1000000 || quantity > available) {
+            return new PlannedQuantity(0, "本次计划件数须为正整数，且不能超过工序剩余可安排件数");
+        }
+        return new PlannedQuantity((int)quantity, null);
+    }
+
+    int newQuantity(long factory, long work, long item, long process, Integer requested) {
+        var plan = inspectNewQuantity(factory, work, item, process, requested);
+        if (plan.error() != null) {
+            throw new ServiceException(plan.error());
+        }
+        return plan.quantity();
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public List<Map<String,Object>> progress(long work){

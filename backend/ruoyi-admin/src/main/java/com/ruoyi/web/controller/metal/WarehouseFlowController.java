@@ -20,15 +20,15 @@ public class WarehouseFlowController {
     @GetMapping("/{id}") @PreAuthorize("@ss.hasAnyPermi('metal:warehouse-order:query,metal:warehouse-order:add,metal:warehouse-order:receive,metal:warehouse-order:accept,metal:warehouse-order:handover')")
     public AjaxResult detail(@PathVariable @Positive long id){return AjaxResult.success(service.detail(id));}
     @PostMapping @PreAuthorize("@ss.hasPermi('metal:warehouse-order:add')") @Log(title="创建待确认仓储单",businessType=BusinessType.INSERT)
-    public AjaxResult create(@Valid @RequestBody Create request){return AjaxResult.success(service.create(request));}
+    public AjaxResult create(@Valid @RequestBody Create request){return AjaxResult.success(service.create(request,WarehouseImportController::read));}
     @PostMapping("/{id}/groups/{group}/confirm") @PreAuthorize("@ss.hasAnyPermi('metal:warehouse-order:receive,metal:warehouse-order:accept')") @Log(title="仓储逐仓真实确认",businessType=BusinessType.UPDATE)
-    public AjaxResult confirm(@PathVariable @Positive long id,@PathVariable @Positive long group,@Valid @RequestBody Confirm request){return AjaxResult.success(service.confirm(id,group,request));}
+    public AjaxResult confirm(@PathVariable @Positive long id,@PathVariable @Positive long group,@Valid @RequestBody Confirm request){return AjaxResult.success(service.confirm(id,group,request,WarehouseImportController::read));}
     @PostMapping("/{id}/reject") @PreAuthorize("@ss.hasAnyPermi('metal:warehouse-order:receive,metal:warehouse-order:accept')") @Log(title="仓储申请退回",businessType=BusinessType.UPDATE)
     public AjaxResult reject(@PathVariable @Positive long id,@Valid @RequestBody Change request){return AjaxResult.success(service.reject(id,request));}
     @PostMapping("/{id}/cancel") @PreAuthorize("@ss.hasAnyPermi('metal:warehouse-order:add,metal:warehouse-order:handover')") @Log(title="仓储申请取消",businessType=BusinessType.UPDATE)
     public AjaxResult cancel(@PathVariable @Positive long id,@Valid @RequestBody Change request){return AjaxResult.success(service.cancel(id,request));}
     @PostMapping("/{id}/revise") @PreAuthorize("@ss.hasPermi('metal:warehouse-order:add')") @Log(title="仓储申请修订",businessType=BusinessType.UPDATE)
-    public AjaxResult revise(@PathVariable @Positive long id,@Valid @RequestBody Change request){return AjaxResult.success(service.revise(id,request));}
+    public AjaxResult revise(@PathVariable @Positive long id,@Valid @RequestBody Change request){return AjaxResult.success(service.revise(id,request,WarehouseImportController::read));}
     @PostMapping("/{id}/reverse") @PreAuthorize("@ss.hasPermi('metal:warehouse-order:reverse')") @Log(title="仓储申请整体冲销",businessType=BusinessType.UPDATE)
     public AjaxResult reverse(@PathVariable @Positive long id,@Valid @RequestBody Change request){return AjaxResult.success(service.reverse(id,request));}
     @GetMapping("/closeout-context/{work}") @PreAuthorize("@ss.hasAnyPermi('metal:work-order:query,metal:warehouse-order:query,metal:warehouse-order:handover,metal:warehouse-order:accept,metal:warehouse-order:add')")

@@ -7,7 +7,7 @@ const min=(a:bigint,b:bigint)=>a<b?a:b
 const numericText=(v:unknown)=>String(v??'').trim().replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')
 export function stockSliceChoices(stocks:Row[]):Row[]{
  return stocks.flatMap(stock=>!Array.isArray(stock.stockSlices)?[stock]:stock.stockSlices.map((slice:Row)=>({
-  ...stock,stockSliceId:String(slice.stockSliceId),sliceVersion:slice.sliceVersion,stockVersion:stock.version,sourceBatchId:slice.sourceBatchId,
+  ...stock,stockSliceId:String(slice.stockSliceId),sliceVersion:slice.sliceVersion,stockVersion:stock.version,sourceBatchId:slice.sourceBatchId,sourceBatchNumber:slice.sourceBatchNumber,
   netWeight:slice.weight,quantity:slice.quantity,
   availableWeight:weightText(min(cents(stock.availableWeight??stock.netWeight),cents(slice.availableWeight??slice.weight))),
   availableQuantity:String(min(BigInt(stock.availableQuantity??stock.quantity??0),BigInt(slice.availableQuantity??slice.quantity??0))),
@@ -16,6 +16,25 @@ export function stockSliceChoices(stocks:Row[]):Row[]{
    availableQuantity:String(min(BigInt(total?.availableQuantity??total?.quantity??0),BigInt(owner.availableQuantity??owner.quantity??0)))
   }})
  })))
+}
+// Return choices summarize inventory; the original issue line still identifies the exact slice.
+export function returnStockGroups(stocks:Row[]){
+ const groups=new Map<string,{key:string;label:string;weight:bigint;quantity:bigint;members:Row[]}>()
+ for(const s of stocks){
+  const owners:Row[]=s.ownerships||[], identity=s.identity||{}
+  const reference=s.identityKey||[s.category,s.materialId,s.productId,identity.code,identity.metalTypeId,identity.specification,numericText(identity.purity),identity.form,identity.completedProcessIds,identity.unit]
+  const key=JSON.stringify([s.factoryId,s.warehouseId,reference,s.measurementMode,owners.length?owners.map(o=>String(o.ownerId)).sort():[s.id,s.stockSliceId]])
+  let group=groups.get(key)
+  if(!group){
+   const names=owners.map(o=>String(o.ownerId)==='0'?'工厂自有':o.ownerName).filter(Boolean)
+   group={key,label:[identity.code||s.code,identity.name||s.name,names.join('、')||s.batchNo,identity.specification,identity.purity!=null?`${identity.purity}%`:''].filter(Boolean).join(' / '),weight:0n,quantity:0n,members:[]}
+   groups.set(key,group)
+  }
+  group.members.push(s)
+  group.weight+=cents(s.availableWeight??s.netWeight)
+  if(s.measurementMode==='PIECE')group.quantity+=BigInt(s.availableQuantity??s.quantity??0)
+ }
+ return [...groups.values()]
 }
 export function stockGroups(stocks:Row[],type:string,customerId?:string):StockGroup[]{
  const groups=new Map<string,StockGroup>()

@@ -66,7 +66,13 @@ class ProductionBatchMigrationMysqlTest {
         try(Connection connection=ds.getConnection()){executeMigration(connection,MIGRATIONS.resolve("V81__production_batch_identity.sql"));}
         assertOriginalColumnsPreserved();
         // Keep the V81 preservation assertion, then install the schema required by today's service code.
-        try(Connection connection=ds.getConnection()){executeMigration(connection,MIGRATIONS.resolve("V82__production_batch_storage_slices.sql"));}
+        try (Connection connection=ds.getConnection(); var paths=Files.list(MIGRATIONS)) {
+            var remaining=paths.filter(p->p.getFileName().toString().matches("V[0-9]+__.*\\.sql"))
+                .filter(p->version(p)>=82).sorted(Comparator.comparingInt(ProductionBatchMigrationMysqlTest::version)).toList();
+            for (Path script : remaining) {
+                executeMigration(connection,script);
+            }
+        }
     }
 
     static int version(Path path){return Integer.parseInt(path.getFileName().toString().split("__")[0].substring(1));}
@@ -81,6 +87,7 @@ class ProductionBatchMigrationMysqlTest {
     static void seedSyntheticHistory(){
         jdbc.update("INSERT INTO metal_factory(factory_id,factory_name,area,address) VALUES(7001,'P1 synthetic A',1,'isolated'),(7002,'P1 synthetic B',1,'isolated')");
         jdbc.update("UPDATE sys_user SET factory_id=7001 WHERE user_id=1");
+        jdbc.update("UPDATE sys_role SET factory_id=7001 WHERE role_id=1");
         jdbc.update("INSERT IGNORE INTO sys_role_menu(role_id,menu_id) SELECT 1,menu_id FROM sys_menu WHERE perms='metal:warehouse-order:receive' AND status='0'");
         assertTrue(StorageSupport.personCan(jdbc,1,7001,"metal:warehouse-order:receive"),"Synthetic processor must have real database receive permission");
         jdbc.update("INSERT INTO metal_production_line(production_line_id,production_line_code,production_line_name,factory_id) VALUES(7101,'P1-L1','P1 line',7001),(7102,'P1-L2','P1 line B',7002)");
@@ -152,7 +159,6 @@ class ProductionBatchMigrationMysqlTest {
             assertThrows(ServiceException.class,()->service.start(batch,Map.of("factoryId","7001","requestId",UUID.randomUUID().toString(),"batchVersion",0,"intent","START_STAGE","orderStepId","76021","processorId","1")));
             jdbc.update("UPDATE metal_production_order_step SET process_name='P1 step 1' WHERE id=76021");
             assertThrows(ServiceException.class,()->service.create(createBody(7502,1,UUID.randomUUID().toString())));
-            assertThrows(ServiceException.class,()->service.create(createBody(7501,100,UUID.randomUUID().toString())));
             assertThrows(ServiceException.class,()->service.create(Map.of("factoryId","7002","requestId",UUID.randomUUID().toString(),"orderId","7502","orderItemId","7602","orderVersion",0,"plannedQuantity",1)));
             assertThrows(ServiceException.class,()->service.start(batch,Map.of("factoryId","7001","requestId",UUID.randomUUID().toString(),"batchVersion",1,"intent","START_STAGE","orderStepId","76021","processorId","1")));
             assertThrows(ServiceException.class,()->service.start(batch,Map.of("factoryId","7001","requestId",UUID.randomUUID().toString(),"batchVersion",0,"intent","START_STAGE","orderStepId","76022","processorId","1")));

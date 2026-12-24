@@ -7,8 +7,8 @@ async function setup(page:Page){
 }
 test('CSV handles Chinese quoted multiline fields and rejects malformed quotes',async({page})=>{
  await setup(page)
- const result=await page.evaluate(async()=>{const path='/src/views/metal/storage-preview/csv.ts';const {parseCsv,csvText}=await import(path);const rows=[['中文,引号"','两行\n内容','=HYPERLINK("a")','  +1']];const text=csvText(['一','二','三','四'],rows);const parsed=parseCsv(text);const errors=[];for(const broken of ['a,"bad','"a"trailing','a,b"c']){try{parseCsv(broken)}catch{errors.push(true)}}return{parsed,errors}})
- expect(result.parsed[1]).toEqual(['中文,引号"','两行\n内容',"'=HYPERLINK(\"a\")","'  +1"]);expect(result.errors).toHaveLength(3)
+ const result=await page.evaluate(async()=>{const path='/src/views/metal/storage-preview/csv.ts';const {parseCsv,csvText}=await import(path);const rows=[['中文,引号"','两行\n内容','=HYPERLINK("a")','  +1','-12.50','-1+1']];const text=csvText(['一','二','三','四','五','六'],rows);const parsed=parseCsv(text);const errors=[];for(const broken of ['a,"bad','"a"trailing','a,b"c']){try{parseCsv(broken)}catch{errors.push(true)}}return{parsed,errors}})
+ expect(result.parsed[1]).toEqual(['中文,引号"','两行\n内容',"'=HYPERLINK(\"a\")","'  +1","-12.50","'-1+1"]);expect(result.errors).toHaveLength(3)
 })
 test('warehouse module shares memory across pages and clears on leaving and refreshing',async({page})=>{
  const requests=await setup(page)

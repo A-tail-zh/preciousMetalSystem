@@ -17,24 +17,17 @@ async function setup(page:Page){
   await route.fulfill({json:data});
  });await page.goto('/metal/process');await expect(page.locator('.master-table')).toBeVisible();return writes;
 }
-test('process selects only a type and never submits a separate semantic',async({page})=>{
+test('new process submits without a type or separate semantic',async({page})=>{
  const writes=await setup(page);await page.getByRole('button',{name:'添加',exact:true}).click();const dialog=page.getByRole('dialog',{name:'添加工序',exact:true});
  await expect(dialog).toBeVisible();await expect(dialog.getByText('工艺类别',{exact:true})).toHaveCount(0);
  await dialog.getByRole('textbox').first().fill('精洗');
- await dialog.locator('.el-form-item').filter({hasText:'工序类型'}).getByRole('combobox').press('ArrowDown');await page.getByRole('option',{name:'酸洗',exact:false}).click();
+ await expect(dialog.getByText('工序类型',{exact:true})).toHaveCount(0);
  await dialog.getByRole('button',{name:'确定',exact:true}).click();await expect.poll(()=>writes.length).toBe(1);
- expect(writes[0].processType).toBe(12);expect(writes[0].storageConfiguration?.semanticCode).toBeUndefined();
+ expect(writes[0].processType).toBeUndefined();expect(writes[0].storageConfiguration?.semanticCode).toBeUndefined();
 });
-test('builtin types are read only while custom types remain editable in process management',async({page})=>{
+test('process list has no type selector, column or maintenance button',async({page})=>{
  await setup(page);
- await page.getByRole('button',{name:'维护工序类型',exact:true}).click();
- const dialog=page.getByRole('dialog',{name:'维护工序类型'});
- const acid=dialog.getByRole('row').filter({has:page.getByRole('cell',{name:/酸洗/})}).first();
- await expect(acid.getByText('不可改删')).toBeVisible();
- await expect(acid.getByRole('button',{name:'编辑',exact:true})).toHaveCount(0);
- await expect(acid.getByRole('button',{name:'删除',exact:true})).toHaveCount(0);
- await expect(dialog.getByRole('row').filter({hasText:'焊接'}).getByRole('button',{name:'编辑',exact:true})).toBeVisible();
- await dialog.getByPlaceholder('请输入工序类型名称').fill('酸洗');
- await dialog.getByRole('button',{name:'添加',exact:true}).click();
- await expect(page.getByText('酸洗、融定为系统内置类型，请直接选用')).toBeVisible();
+ await expect(page.getByRole('combobox',{name:'工序类型'})).toHaveCount(0);
+ await expect(page.getByRole('columnheader',{name:'工序类型'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'维护工序类型'})).toHaveCount(0);
 });

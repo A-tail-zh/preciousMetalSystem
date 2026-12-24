@@ -11,28 +11,20 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DensityProductFillTest {
- private QuoteRuleService service(JdbcTemplate jdbc){return new QuoteRuleService(jdbc,mock(FactoryScope.class)){
-  @Override public String metalName(Long id){return "合成金属";}
-  @Override public BigDecimal pi(Long id){return new BigDecimal("3.14");}
- };}
- private com.ruoyi.metal.catalog.MetalQuoteRule rule(String density){return new com.ruoyi.metal.catalog.MetalQuoteRule(9L,new BigDecimal(density),BigDecimal.ONE,BigDecimal.ONE,BigDecimal.ONE,BigDecimal.ONE,0);}
  @Test void changingDensityOnlyUpdatesTheRuleAndDoesNotRewriteProductWeights(){
-  var jdbc=mock(JdbcTemplate.class);var service=service(jdbc);
+  var jdbc=mock(JdbcTemplate.class);
+  when(jdbc.queryForList(contains("SELECT version,density"),eq(9L))).thenReturn(List.of(Map.of("density",BigDecimal.ONE,"version",2,"del_flag","0")));
   try(var security=mockStatic(SecurityUtils.class)){
-   security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);
    security.when(SecurityUtils::getUsername).thenReturn("tester");
-   service.update(rule("22.65"));
-   verify(jdbc).update(startsWith("INSERT INTO metal_type_quote_rule"),eq(9L),eq(new BigDecimal("22.65")),eq(new BigDecimal("3.14")),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq(new BigDecimal("1.00")),eq(1),eq("tester"));
-   verify(jdbc,never()).queryForList(contains("metal_product"),any(Object[].class));
+   MaterialService.saveDensity(jdbc,9L,7L,new BigDecimal("22.65"),2);
+   verify(jdbc).update(startsWith("UPDATE metal_type_quote_rule SET density="),eq(new BigDecimal("22.65")),eq("tester"),eq(9L));
    verify(jdbc,never()).update(contains("metal_product"),any(Object[].class));
   }
  }
  @Test void overflowingDensityIsRejectedBeforeAnyWrite(){
-  var jdbc=mock(JdbcTemplate.class);var service=service(jdbc);
-  try(var security=mockStatic(SecurityUtils.class)){
-   security.when(SecurityUtils::getUserId).thenReturn(1L);security.when(()->SecurityUtils.isAdmin(1L)).thenReturn(true);
-   assertThrows(ServiceException.class,()->service.update(rule("999999999999999")));verify(jdbc,never()).update(anyString(),any(Object[].class));
-  }
+  var jdbc=mock(JdbcTemplate.class);
+  assertThrows(ServiceException.class,()->MaterialService.saveDensity(jdbc,9L,7L,new BigDecimal("999999999999999"),0));
+  verifyNoInteractions(jdbc);
  }
  @Test void productionCandidatesExcludeFinishedButOtherUsesKeepThem(){
   var jdbc=mock(JdbcTemplate.class);var scope=mock(FactoryScope.class);var ledger=mock(StorageLedgerService.class);

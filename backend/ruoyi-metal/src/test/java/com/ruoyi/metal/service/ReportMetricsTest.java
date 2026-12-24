@@ -27,7 +27,7 @@ class ReportMetricsTest {
     @Test void missingThresholdCannotBeReplacedByCurrentConfiguration() {
         var result=ReportMetrics.thresholds(Arrays.asList("5",null));assertNull(result.get("thresholdValue"));assertNull(result.get("thresholdMin"));assertNotNull(result.get("thresholdWarning"));
     }
-    private Map<String,Object> batch(String loss,String input,String status){var b=new LinkedHashMap<String,Object>();b.put("status",status);b.put("state",status);b.put("settledLossWeight",loss);b.put("settledCompletedQuantity",1L);b.put("netInputWeight",input);b.put("reportThresholdValue","5");return b;}
+    private Map<String,Object> batch(String loss,String input,String status){var b=new LinkedHashMap<String,Object>();b.put("status",status);b.put("state",status);b.put("lossUnit","PERCENT");b.put("settledLossWeight",loss);b.put("settledCompletedQuantity",1L);b.put("netInputWeight",input);b.put("reportThresholdValue","5");return b;}
     @Test void aggregateUsesTotalWeightAndExcludesOpenAndVoidBatches() {
         var a=batch("5","100","SETTLED");var b=batch("15","300","SETTLED");var open=batch(null,"1000","OPEN");var revoked=batch("999","1000","VOID");
         var result=ProcessConsumptionService.summarize(List.of(a,b,open,revoked));assertEquals("5.00",result.get("lossRatePercent"));assertEquals("400.000000",result.get("settledNetInputWeight"));

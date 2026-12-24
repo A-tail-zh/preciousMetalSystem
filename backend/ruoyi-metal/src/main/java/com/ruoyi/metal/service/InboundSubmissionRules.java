@@ -7,7 +7,7 @@ public final class InboundSubmissionRules {
  private InboundSubmissionRules(){}
  public static void validate(Request r){
   if(r==null)throw new ServiceException("请填写入库信息");
-  try{if(!UUID.fromString(r.requestId()).toString().equals(r.requestId()))throw new IllegalArgumentException();}catch(Exception e){throw new ServiceException("提交请求编号无效");}
+  if(r.requestId()==null||!r.requestId().matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))throw new ServiceException("提交请求编号无效");
   if(!Set.of("RAW_IN","SEMI_IN","FINISHED_IN").contains(r.type()==null?"":r.type()))throw new ServiceException("多仓提交仅支持原材料、半成品及成品入库");
   if(r.factoryId()==null||r.factoryId()<=0||r.orderDate()==null)throw new ServiceException("请选择工厂和入库日期");
   if(r.groups()==null||r.groups().isEmpty())throw new ServiceException("请至少选择一个仓库");

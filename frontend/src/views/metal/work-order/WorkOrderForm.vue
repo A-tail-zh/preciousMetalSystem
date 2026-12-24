@@ -5,7 +5,7 @@
   <el-form ref="formRef" class="work-order-fields" :model="form" :rules="rules" scroll-to-error label-width="120px" label-position="left" :disabled="saving||optionsLoading||!!pendingSave">
    <el-form-item label="生产单据编号"><el-input :model-value="form.orderNo" readonly/></el-form-item>
    <el-form-item label="工厂名称" prop="factoryId"><el-select class="work-order-factory-select" popper-class="work-order-factory-options" :model-value="form.factoryId" :disabled="!isAdmin||!!form.id||customerBlocked" fit-input-width :teleported="true" @visible-change="resetSelectScroll" @change="changeFactory"><el-option v-for="option in factories" :key="option.id" :value="option.id" :label="option.name"/></el-select></el-form-item>
-   <p class="time-description">{{raw?'独立原料加工任务仅安排前处理，不生产最终产品。':'选择最终产品及完整工艺路线；前处理、融定和后加工沿用同一工单编号，实际原料在领料时选择。'}}</p>
+   <p class="time-description">{{raw?'独立原料加工任务仅安排前处理，不生产最终产品。':'选择最终产品及完整工艺路线；前处理、熔锭和后加工沿用同一工单编号，实际原料在领料时选择。'}}</p>
    <el-alert v-if="stale" title="数据已更新，请重新核对；当前草稿已保留，不能继续提交旧版本。" type="warning" :closable="false" show-icon><el-button link type="primary" @click="reloadDraft">重新加载资料</el-button></el-alert>
    <el-alert v-if="refreshFailed" title="自动更新失败，当前资料可能已过期；输入已保留。" type="warning" :closable="false"/>
    <el-alert v-if="pendingSave" title="提交结果尚未确认，请重试原请求，勿另建重复工单。" type="warning" :closable="false"/>

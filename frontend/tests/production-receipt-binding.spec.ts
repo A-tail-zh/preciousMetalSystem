@@ -22,7 +22,7 @@ async function fixture(page:Page,baseURL:string,legacy=false,missingBatch=false)
   if(path==='/metal/options/factories')body.data=[{id:'101',name:'本厂'}]
   if(path==='/metal/storage-orders/list')body={code:200,rows:legacy?[doc]:[],total:legacy?1:0}
   if(path==='/metal/storage-orders/24'&&route.request().method()==='GET')body.data=doc
-  if(path==='/metal/storage-orders/options')body.data={warehouses:[{id:'11',name:'仓库一',status:'0'}],people:[{id:'2',name:'仓管',canReceive:true,canAccept:true}],productionOrders:[{id:'7',number:'GD7'}],executions,materials:[],products:[],stocks:[],customers:[]}
+  if(path==='/metal/storage-orders/options')body.data={warehouses:[{id:'11',name:'仓库一',status:'0'}],people:[{id:'2',name:'仓管',canReceive:true,canAccept:true}],productionOrders:[{id:'7',number:'GD7'}],sourceOutboundOrders:executions.map(e=>({...e,id:'5'+e.id,number:'OUT'+e.id,executionId:e.id,batchId:'9'+e.id,available:true})),executions,materials:[],products:[],stocks:[],customers:[]}
   if((path==='/metal/storage-orders'||path==='/metal/storage-orders/24')&&route.request().method()!=='GET'){
    const payload=route.request().postDataJSON();mutations.push({path,body:payload});doc={...doc,...payload,id:'24',version:doc.version+1};body.data=doc
   }
@@ -37,18 +37,17 @@ async function fixture(page:Page,baseURL:string,legacy=false,missingBatch=false)
  return {dialog,mutations}
 }
 
-for(const [id,record,expected] of [['6','历史记录 / 酸洗 / 加工甲 / 6','加工原材料入库'],['7','历史记录 / 融定 / 加工乙 / 7','半成品入库'],['8','历史记录 / 成型 / 加工丙 / 8','成品入库']])test(`processing record ${record} automatically fixes receipt type and linked IDs`,async({page,baseURL})=>{
+for(const [id,expected] of [['6','加工原材料入库'],['7','半成品入库'],['8','成品入库']])test(`source issue binds ${expected} to its processing record`,async({page,baseURL})=>{
  const {dialog,mutations}=await fixture(page,baseURL!)
- await choose(page,dialog.getByRole('combobox',{name:'单据类型',exact:true}),'半成品入库')
- await choose(page,dialog.getByRole('combobox',{name:'生产工单',exact:true}),'GD7')
- await choose(page,dialog.getByRole('combobox',{name:'工序加工记录',exact:true}),record)
+ await choose(page,dialog.getByRole('combobox',{name:'单据类型',exact:true}),expected)
+ await choose(page,dialog.getByRole('combobox',{name:'原出库单',exact:true}),'OUT'+id)
  const picker=dialog.getByRole('combobox',{name:'单据类型',exact:true});await picker.press('ArrowDown')
  await expect(page.locator(`[id="${await picker.getAttribute('aria-controls')}"]`).getByRole('option')).toHaveText(expected==='半成品入库'?[expected,'加工原材料入库']:[expected]);await picker.press('Escape')
  await expect(dialog.getByRole('textbox',{name:'批次加工人员',exact:true})).toHaveValue(id==='6'?'加工甲':id==='7'?'加工乙':'加工丙')
  await choose(page,dialog.getByRole('combobox',{name:'指定复验人员',exact:true}),'仓管')
  await dialog.getByRole('button',{name:'保存草稿',exact:true}).click();await expect(dialog).not.toBeVisible()
  expect(mutations).toHaveLength(1);const saved=mutations[0].body
- expect(saved.orderItemId).toBe('31');expect(saved.orderStepId).toBe(id==='6'?'41':id==='7'?'42':'43');expect(saved.processorId).toBe(id==='6'?'81':id==='7'?'82':'83')
+ expect(saved.sourceOutboundId).toBe('5'+id);expect(saved.executionId).toBe(id);expect(saved.orderItemId).toBe('31');expect(saved.orderStepId).toBe(id==='6'?'41':id==='7'?'42':'43');expect(saved.processorId).toBe(id==='6'?'81':id==='7'?'82':'83')
  expect(saved.type).toBe(receiptTypeFor(id==='6'?'RAW':id==='7'?'SEMI':'PRODUCT'))
 })
 

@@ -19,7 +19,7 @@ class QuoteReviewProductRuleTest {
         var sql=ArgumentCaptor.forClass(String.class);verify(jdbc).queryForList(sql.capture(),eq(new Object[]{7L}));
         String query=sql.getValue().toLowerCase(Locale.ROOT);
         for(String price:List.of("powder_price","non_powder_price","shortage_price","loss_price","base_price","select *"))assertFalse(query.contains(price),query);
-        assertTrue(query.contains("r.del_flag='0'"));assertTrue(query.contains("coalesce(r.version,0)"));
+        assertTrue(query.contains("r.del_flag in ('0','1')"));assertTrue(query.contains("coalesce(r.version,0)"));
     }
     @Test void invalidMetalDoesNotReturnAnUnrelatedRecord() {
         var jdbc=mock(JdbcTemplate.class);when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(List.of());

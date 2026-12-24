@@ -32,6 +32,20 @@ import com.ruoyi.metal.security.FactoryScope;
   * 获取可选择的产品资料。
   */
  @GetMapping("/products") @PreAuthorize("@ss.hasAnyPermi('metal:production-line:add,metal:production-line:edit')") public AjaxResult products(@RequestParam(required=false) Long factoryId){Long factory=scope.resolveFactory(factoryId);return success(jdbc.queryForList("SELECT CAST(product_id AS CHAR) id,product_name name FROM metal_product WHERE del_flag='0' AND factory_id=? ORDER BY product_id",factory));}
+ @GetMapping("/lines") @PreAuthorize("@ss.hasPermi('metal:product:add')")
+ public AjaxResult lines(@RequestParam Long factoryId) {
+  return success(jdbc.queryForList("SELECT CAST(production_line_id AS CHAR) id,production_line_name name FROM metal_production_line WHERE factory_id=? ORDER BY production_line_id", scope.resolveFactory(factoryId)));
+ }
+ @GetMapping("/shortage-materials")
+ @PreAuthorize("@ss.hasAnyPermi('metal:work-order:add,metal:work-order:edit')")
+ public AjaxResult shortageMaterials(@RequestParam Long factoryId) {
+  return success(jdbc.queryForList("SELECT CAST(material_id AS CHAR) id,material_code code,material_name name,measurement_mode measurementMode FROM metal_material WHERE factory_id=? AND del_flag='0' AND measurement_mode IN ('PIECE','WEIGHT') ORDER BY material_code,material_id",scope.resolveFactory(factoryId)));
+ }
+ @GetMapping("/production-owners")
+ @PreAuthorize("@ss.hasAnyPermi('metal:work-order:add,metal:work-order:edit')")
+ public AjaxResult productionOwners(@RequestParam Long factoryId) {
+  return success(jdbc.queryForList("SELECT CAST(user_id AS CHAR) id,COALESCE(NULLIF(TRIM(nick_name),''),user_name) nickName FROM sys_user WHERE factory_id=? AND status='0' AND del_flag='0' ORDER BY user_id", scope.resolveFactory(factoryId)));
+ }
  @GetMapping("/product-types") @PreAuthorize("@ss.hasAnyPermi('metal:product:list,metal:product:query,metal:product:add,metal:product:edit')")
  public AjaxResult productTypes(@RequestParam(required=false) Long factoryId){scope.resolveFactory(factoryId);return success(com.ruoyi.metal.service.ProductTypes.ALL.stream().map(name->Map.of("id",name,"name",name)).toList());}
  @GetMapping("/material-types") @PreAuthorize("@ss.hasAnyPermi('metal:material:list,metal:material:query,metal:material:add,metal:material:edit')")
@@ -39,11 +53,26 @@ import com.ruoyi.metal.security.FactoryScope;
  /**
   * 获取可选择的工序资料或产品工序计划。
   */
- @GetMapping("/processes") @PreAuthorize("@ss.hasAnyPermi('metal:product:add,metal:product:edit')") public AjaxResult processes(@RequestParam(required=false) Long factoryId){Long factory=scope.resolveFactory(factoryId);return success(jdbc.queryForList("SELECT CAST(p.process_id AS CHAR) id,p.process_name name,CAST(p.process_type AS CHAR) processType,t.type_name processTypeName,p.semantic_code semanticCode FROM metal_process p JOIN metal_process_type t ON t.type_id=p.process_type WHERE p.del_flag='0' AND p.factory_id=? AND t.factory_id=p.factory_id ORDER BY p.process_id",factory));}
+ @GetMapping("/processes") @PreAuthorize("@ss.hasAnyPermi('metal:product:add,metal:product:edit')") public AjaxResult processes(@RequestParam(required=false) Long factoryId){Long factory=scope.resolveFactory(factoryId);return success(jdbc.queryForList("SELECT CAST(p.process_id AS CHAR) id,p.process_name name,CAST(p.process_type AS CHAR) processType,t.type_name processTypeName,p.semantic_code semanticCode FROM metal_process p LEFT JOIN metal_process_type t ON t.type_id=p.process_type AND t.factory_id=p.factory_id WHERE p.del_flag='0' AND p.factory_id=? ORDER BY p.process_id",factory));}
  /**
   * 获取指定工厂的有效角色选项。
   */
- @GetMapping("/roles") @PreAuthorize("@ss.hasAnyPermi('system:user:add,system:user:edit')") public AjaxResult roles(@RequestParam Long factoryId){scope.check(factoryId);return success(jdbc.queryForList("SELECT CAST(role_id AS CHAR) id,role_name name FROM sys_role WHERE factory_id=? AND del_flag='0' AND status='0' AND role_id<>1 ORDER BY role_sort,role_id",factoryId));}
+ @GetMapping("/roles") @PreAuthorize("@ss.hasAnyPermi('system:user:add,system:user:edit')")
+ public AjaxResult roles(@RequestParam Long factoryId) {
+  scope.check(factoryId);
+  Set<String> owned = com.ruoyi.common.utils.SecurityUtils.getLoginUser().getPermissions();
+  var params = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("factory", factoryId);
+  String invalidMenu = "m.menu_id IS NULL OR m.status<>'0'";
+  if (!scope.isAdmin() && !owned.contains("*:*:*")) {
+   invalidMenu += " OR (COALESCE(TRIM(m.perms),'')<>'' AND m.perms NOT IN (:owned))";
+   params.addValue("owned", owned.isEmpty() ? List.of("") : owned);
+  }
+  String sql = "SELECT CAST(r.role_id AS CHAR) id,r.role_name name FROM sys_role r "
+      + "WHERE r.factory_id=:factory AND r.del_flag='0' AND r.status='0' AND r.role_id<>1 "
+      + "AND NOT EXISTS (SELECT 1 FROM sys_role_menu rm LEFT JOIN sys_menu m ON m.menu_id=rm.menu_id "
+      + "WHERE rm.role_id=r.role_id AND (" + invalidMenu + ")) ORDER BY r.role_sort,r.role_id";
+  return success(new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc).queryForList(sql, params));
+ }
  /**
   * 获取当前用户可以授予的菜单和按钮权限选项。
   */

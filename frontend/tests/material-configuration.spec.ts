@@ -7,7 +7,7 @@ async function choose(page:Page,picker:Locator,name:string){
 }
 
 async function fixture(page:Page,baseURL:string){
- let material:any={id:'9',factoryId:'101',factoryName:'本厂',code:'M009',materialType:'粉料',metalTypeId:'5',metalTypeName:'铱',version:0,storageConfiguration:{form:null,measurementMode:null,locked:false}}
+ let material:any={id:'9',factoryId:'101',factoryName:'本厂',code:'M009',name:'测试粉料',materialType:'粉料',metalTypeId:'5',metalTypeName:'铱',version:0,storageConfiguration:{form:null,measurementMode:null,locked:false}}
  const saved:any[]=[]
  await page.context().addCookies([{name:'Admin-Token',value:'material-config-test',url:baseURL}])
  await page.route('**/*-api/**',async route=>{
@@ -18,7 +18,7 @@ async function fixture(page:Page,baseURL:string){
   if(path==='/metal/options/factories')body.data=[{id:'101',name:'本厂'}]
   if(path==='/metal/filter-options/factories')body={code:200,rows:[{id:'101',name:'本厂'}],hasMore:false}
   if(path==='/metal/options/material-types')body.data=[{id:'1',name:'粉料',materialCategory:'原材料'}]
-  if(path==='/metal/metal-types')body.data=[{id:'5',name:'铱'}]
+  if(path==='/metal/metal-types')body.data=[{id:'5',name:'铱',density:material.density??'22.65',densityVersion:4}]
   if(path==='/metal/material/list')body={code:200,rows:[material],total:1}
   if(path==='/metal/material/9/edit-context'||path==='/metal/material/9')body.data=material
   if(path==='/metal/material'&&route.request().method()==='PUT'){
@@ -42,6 +42,7 @@ test('missing historical configuration stays blank; choosing powder fixes weight
  await expect(dialog.locator('.el-form-item').filter({has:page.getByRole('combobox',{name:'计量方式',exact:true})})).toContainText('计重')
  await dialog.getByRole('button',{name:'确定',exact:true}).click()
  await expect(dialog).not.toBeVisible()
+ expect(saved[0].density).toBeUndefined()
  expect(saved[0].storageConfiguration).toMatchObject({form:'POWDER',measurementMode:'WEIGHT'})
  const reopened=await edit()
  await expect(reopened.locator('.el-form-item').filter({has:page.getByRole('combobox',{name:'材料形态',exact:true})})).toContainText('粉状')
@@ -51,11 +52,15 @@ test('missing historical configuration stays blank; choosing powder fixes weight
 test('explicit metal and piece configuration is preserved regardless of material name',async({page,baseURL})=>{
  const {edit,saved}=await fixture(page,baseURL!)
  const dialog=await edit()
+ const density=dialog.getByLabel('金属密度（g/cm³）')
+ await expect(density).toHaveValue('22.65')
+ await density.fill('21.80')
  await choose(page,dialog.getByRole('combobox',{name:'材料形态',exact:true}),'金属料')
  await expect(dialog.getByRole('combobox',{name:'计量方式',exact:true})).toBeEnabled()
  await choose(page,dialog.getByRole('combobox',{name:'计量方式',exact:true}),'计件')
  await dialog.getByRole('button',{name:'确定',exact:true}).click()
  await expect(dialog).not.toBeVisible()
+ expect(saved[0]).toMatchObject({density:'21.80',densityVersion:4})
  expect(saved[0].storageConfiguration).toMatchObject({form:'METAL',measurementMode:'PIECE'})
  const reopened=await edit()
  await expect(reopened.locator('.el-form-item').filter({has:page.getByRole('combobox',{name:'材料形态',exact:true})})).toContainText('金属料')

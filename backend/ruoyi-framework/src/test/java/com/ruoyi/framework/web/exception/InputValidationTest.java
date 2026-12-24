@@ -1,5 +1,4 @@
 package com.ruoyi.framework.web.exception;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.metal.catalog.WorkOrderRequest;
 import com.ruoyi.metal.catalog.WarehouseRequests;
 import org.junit.jupiter.api.Test;
@@ -15,12 +14,13 @@ class InputValidationTest {
    }
   }
  }
- @Test void oldProductionTabsCanSendEmptyRawOnlyFields()throws Exception {
-  for(String task:new String[]{"", "\"taskType\":\"PRODUCTION\","}){
-   String json="{"+task+"\"items\":[{\"materialId\":\"\",\"plannedInputWeight\":\"\"}]}";
-   assertTrue(InputPayloadValidation.check(InputPayloadValidation.parse(json),WorkOrderRequest.class).isEmpty());
-   var mapper=new ObjectMapper().findAndRegisterModules();var bound=mapper.readValue(json,WorkOrderRequest.class);assertNull(bound.items().get(0).plannedInputWeight());assertNull(bound.items().get(0).materialId());
-  }
+ @Test void blankProductionValuesReturnBothFieldErrors() throws Exception {
+  String json = """
+      {"taskType":"PRODUCTION","items":[{"materialId":"","plannedInputWeight":""}]}
+      """;
+  var errors = InputPayloadValidation.check(InputPayloadValidation.parse(json), WorkOrderRequest.class);
+  assertEquals(java.util.List.of("items[0].materialId", "items[0].plannedInputWeight"),
+      errors.stream().map(error -> error.get("field")).toList());
  }
  @Test void rawAndOtherDecimalFieldsKeepStrictValidation()throws Exception {
   for(String value:new String[]{"\"\"", "\"1e3\"", "1e3"})assertFalse(InputPayloadValidation.check(InputPayloadValidation.parse("{\"taskType\":\"RAW_PROCESSING\",\"items\":[{\"plannedInputWeight\":"+value+"}]}"),WorkOrderRequest.class).isEmpty());
@@ -28,11 +28,24 @@ class InputValidationTest {
   assertFalse(InputPayloadValidation.check(InputPayloadValidation.parse("{\"lines\":[{\"netWeight\":\"\"}]}"),WarehouseRequests.Order.class).isEmpty());
   var errors=InputPayloadValidation.check(InputPayloadValidation.parse("{\"taskType\":\"RAW_PROCESSING\",\"items\":[{\"plannedInputWeight\":\"\"}]}"),WorkOrderRequest.class);assertTrue(errors.get(0).get("message").startsWith("计划投入净重"));
  }
- @Test void quotationWeightsRejectScientificNumericTokensBeforeStringBinding()throws Exception {for(String key:new String[]{"powderWeight","nonPowderWeight","lossWeight"})for(String token:new String[]{"1e2","1e0","1E-2","-0.004","1.1234567"}){var errors=InputPayloadValidation.check(InputPayloadValidation.parse("{\"items\":[{\""+key+"\":"+token+"}]}"),com.ruoyi.metal.catalog.QuotationSaveRequest.class);assertEquals("items[0]."+key,errors.get(0).get("field"));}assertTrue(InputPayloadValidation.check(InputPayloadValidation.parse("{\"items\":[{\"powderWeight\":10.123456,\"lossWeight\":0}]}"),com.ruoyi.metal.catalog.QuotationSaveRequest.class).isEmpty());}
+ @Test void quotationDecimalsRejectScientificNumericTokensBeforeStringBinding()throws Exception {for(String key:new String[]{"processingPrice","metalPrice","advanceWeight","lossRate","weight"})for(String token:new String[]{"1e2","1e0","1E-2","-0.004","1.1234567"}){var errors=InputPayloadValidation.check(InputPayloadValidation.parse("{\"items\":[{\""+key+"\":"+token+"}]}"),com.ruoyi.metal.catalog.QuotationSaveRequest.class);assertEquals("items[0]."+key,errors.get(0).get("field"));}assertTrue(InputPayloadValidation.check(InputPayloadValidation.parse("{\"items\":[{\"processingPrice\":10.123456,\"lossRate\":0}]}"),com.ruoyi.metal.catalog.QuotationSaveRequest.class).isEmpty());}
 
  @Test void rejectsFractionalPieceBeforeJacksonCanTruncate()throws Exception {assertFalse(InputPayloadValidation.check(InputPayloadValidation.parse("{\"items\":[{\"quantity\":1.5}]}"),WorkOrderRequest.class).isEmpty());}
  @Test void rejectsExponentsInNumbersAndStrings()throws Exception {for(String n:new String[]{"1e2","\"1e2\""})assertFalse(InputPayloadValidation.check(InputPayloadValidation.parse("{\"lines\":[{\"netWeight\":"+n+"}]}"),WarehouseRequests.Order.class).isEmpty());}
  @Test void keepsExactDecimalAndStringIds()throws Exception {assertTrue(InputPayloadValidation.check(InputPayloadValidation.parse("{\"warehouseId\":\"9007199254740993\",\"lines\":[{\"netWeight\":\"99999999999999.123456\",\"quantity\":2}]}"),WarehouseRequests.Order.class).isEmpty());}
+ @Test void responseContainsEveryInvalidFieldAcrossLines() throws Exception {
+  String json = "{\"lines\":[{\"quantity\":1.5},{\"netWeight\":\"1e2\"}]}";
+  var errors = InputPayloadValidation.check(InputPayloadValidation.parse(json), WarehouseRequests.Order.class);
+  assertEquals(java.util.Set.of("lines[0].quantity", "lines[1].netWeight"),
+      errors.stream().map(error -> error.get("field")).collect(java.util.stream.Collectors.toSet()));
+  assertEquals(errors, InputValidationErrors.response(errors).get("fieldErrors"));
+ }
+ @Test void fieldErrorsAreNotTruncatedAtOneHundred() throws Exception {
+  String lines = String.join(",", java.util.Collections.nCopies(101, "{\"quantity\":1.5}"));
+  var errors = InputPayloadValidation.check(InputPayloadValidation.parse("[" + lines + "]"), WarehouseRequests.Line[].class);
+  assertEquals(101, errors.size());
+  assertEquals("[100].quantity", errors.get(100).get("field"));
+ }
  @Test void nestedErrorsHaveOriginalPaths()throws Exception {var e=InputPayloadValidation.check(InputPayloadValidation.parse("{\"items\":[{\"quantity\":\"3.1\"}]}"),WorkOrderRequest.class);assertEquals("items[0].quantity",e.get(0).get("field"));}
  @Test void rejectsIntegerOverflowAndBooleans()throws Exception {for(String n:new String[]{"2147483648","true","\"NaN\""})assertFalse(InputPayloadValidation.check(InputPayloadValidation.parse("{\"items\":[{\"quantity\":"+n+"}]}"),WorkOrderRequest.class).isEmpty());}
  @Test void optionalNullIsNotChanged()throws Exception {assertTrue(InputPayloadValidation.check(InputPayloadValidation.parse("{\"completedQuantity\":null,\"lines\":[{\"purity\":null}]}"),WarehouseRequests.Order.class).isEmpty());}

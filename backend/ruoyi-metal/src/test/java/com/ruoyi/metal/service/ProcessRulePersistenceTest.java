@@ -9,6 +9,7 @@ import com.ruoyi.metal.security.FactoryScope;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -41,6 +42,25 @@ class ProcessRulePersistenceTest {
         }
         assertEquals(semantic,row.getStorageConfiguration().get("semanticCode"));
         verify(jdbc).update("UPDATE metal_process SET semantic_code=? WHERE process_id=?",semantic,21L);
+    }
+
+    @ParameterizedTest @CsvSource({"酸洗,ACID_WASH","熔锭,SMELTING","焊接,NORMAL"})
+    void nameOnlyCreationPersistsFactoryRule(String name,String semantic) {
+        var row=form(semantic);
+        row.setName(name);
+        row.setProcessType(null);
+        if (!semantic.equals("NORMAL"))
+            when(jdbc.queryForList(startsWith("SELECT type_id FROM metal_process_type"),eq(Integer.class),eq(7L),eq(semantic))).thenReturn(List.of(12));
+        doAnswer(i->{row.setId(21L);return 1;}).when(mapper).insert(row);
+        try(var security=mockStatic(SecurityUtils.class)){service.create(row);}
+        assertEquals(semantic.equals("NORMAL")?null:Integer.valueOf(12),row.getProcessType());
+        verify(jdbc).update("UPDATE metal_process SET semantic_code=? WHERE process_id=?",semantic,21L);
+    }
+
+    @Test void missingFactoryBuiltinCannotFallBackToNormal() {
+        var row=form("ACID_WASH");row.setName("酸洗");row.setProcessType(null);
+        assertThrows(ServiceException.class,()->service.create(row));
+        verify(mapper,never()).insert(any());
     }
 
     @ParameterizedTest @ValueSource(strings={"ACID_WASH","SMELTING"})

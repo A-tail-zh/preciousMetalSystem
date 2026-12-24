@@ -66,15 +66,18 @@ class ProductionBatchMaterialServiceTest {
   finally{org.springframework.transaction.support.TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);}
   assertTrue(ProductionBatchMaterialService.currentRead("SELECT * FROM example FOR UPDATE").endsWith("FOR UPDATE"));
  }
- @Test void readOnlyLegacyOutputReportAlsoDropsLocksFromFallbackQueries(){
+ @Test void readOnlyRemainingReadsTheConfirmedCurrentBalanceWithoutLocks(){
   var jdbc=mock(JdbcTemplate.class);
-  when(jdbc.queryForObject("SELECT order_id FROM metal_production_execution WHERE id=?",Long.class,1L)).thenReturn(7L);
-  when(jdbc.queryForObject("SELECT batch_id FROM metal_production_execution WHERE id=?",Long.class,1L)).thenReturn(10L);
-  when(jdbc.queryForObject("SELECT processing_type FROM metal_production_order WHERE id=?",String.class,7L)).thenReturn("DIRECT_CUSTOM");
-  when(jdbc.queryForList(startsWith("SELECT ev.*,st.origin_order_id"),eq(1L))).thenReturn(List.of(Map.of("customer_weight","40.00","factory_weight","60.00","document_id",2L,"line_id",3L)));
-  when(jdbc.queryForList(startsWith("SELECT id,weight,customer_weight,factory_weight FROM metal_production_execution_event"),eq(1L))).thenReturn(List.of(Map.of("id",4L,"weight","10.00","customer_weight","4.00","factory_weight","6.00")));
+  when(jdbc.queryForList(startsWith("SELECT * FROM metal_production_execution WHERE id"),eq(1L))).thenReturn(List.of(Map.of("factory_id",7L)));
+  var rows=List.<Map<String,Object>>of(Map.of("id",2L,"source_kind","CUSTOMER","initial_weight","40","weight","36"),Map.of("id",3L,"source_kind","FACTORY","initial_weight","60","weight","54"));
+  when(jdbc.queryForList(startsWith("SELECT * FROM metal_production_material_source WHERE execution_id"),eq(1L))).thenReturn(rows);
+  when(jdbc.queryForList(startsWith("SELECT * FROM metal_production_material_source WHERE factory_id"),eq(7L),eq(1L))).thenReturn(rows);
   org.springframework.transaction.support.TransactionSynchronizationManager.setCurrentTransactionReadOnly(true);
-  try{assertEquals(List.of(new BigDecimal("36.00"),new BigDecimal("54.00")),new ProductionSourceBalances(jdbc).remaining(1));verify(jdbc,never()).queryForList(contains("FOR UPDATE"),any(Object[].class));verify(jdbc,never()).queryForMap(contains("FOR UPDATE"),any(Object[].class));}
-  finally{org.springframework.transaction.support.TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);}
+  try {
+   assertEquals(List.of(new BigDecimal("36.00"),new BigDecimal("54.00")),new ProductionSourceBalances(jdbc).remaining(1));
+   verify(jdbc,never()).queryForList(contains("FOR UPDATE"),any(Object[].class));
+  } finally {
+   org.springframework.transaction.support.TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+  }
  }
 }

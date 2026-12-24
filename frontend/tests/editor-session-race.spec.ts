@@ -1,11 +1,50 @@
 import {test,expect,type Page} from '@playwright/test'
+test('staff editor rejects a selected role that stopped being assignable',async({page})=>{
+ const fixtureState=await fixture(page,'staff','/system/user')
+ let available=true
+ await page.route('**/dev-api/metal/options/roles*',route=>route.fulfill({json:{
+  code:200,data:available?[{id:'3',name:'原角色'},{id:'4',name:'新角色'}]:[{id:'4',name:'新角色'}]
+ }}))
+ await page.getByRole('row').filter({hasText:'记录22'}).getByRole('button',{name:'编辑',exact:true}).click()
+ const editor=page.getByRole('dialog'),role=editor.locator('.el-form-item').filter({has:page.getByText('角色',{exact:true})}).getByRole('combobox')
+ await expect(editor).toContainText('原角色')
+ available=false
+ await role.press('ArrowDown')
+ await expect(editor).toContainText('角色 3 已无法分配')
+ await role.press('Escape')
+ await editor.getByRole('button',{name:'确定',exact:true}).click()
+ await expect(editor).toBeVisible()
+ expect(fixtureState.saved).toBeUndefined()
+ await role.press('Backspace')
+ await role.press('ArrowDown')
+ await page.getByRole('option',{name:'新角色',exact:true}).click()
+ await role.press('Escape')
+ await editor.getByRole('button',{name:'确定',exact:true}).click()
+ await expect.poll(()=>fixtureState.saved?.roleIds).toEqual(['4'])
+})
+test('a new assignable role arrives while the staff draft stays editable',async({page})=>{
+ await fixture(page,'staff','/system/user')
+ const roles=[{id:'3',name:'原角色'}]
+ await page.route('**/dev-api/metal/options/roles*',route=>route.fulfill({json:{code:200,data:roles}}))
+ await page.getByRole('row').filter({hasText:'记录22'}).getByRole('button',{name:'编辑',exact:true}).click()
+ const editor=page.getByRole('dialog')
+ await editor.getByLabel('姓名',{exact:true}).fill('未保存草稿')
+ roles.push({id:'4',name:'新增角色'})
+ const refreshed=page.waitForResponse(r=>r.url().includes('/metal/options/roles?'))
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+ await refreshed
+ await editor.locator('.el-form-item').filter({has:page.getByText('角色',{exact:true})}).getByRole('combobox').press('ArrowDown')
+ await expect(page.getByRole('option',{name:'新增角色',exact:true})).toBeVisible()
+ await expect(editor.getByLabel('姓名',{exact:true})).toHaveValue('未保存草稿')
+ await expect(editor.getByRole('button',{name:'确定',exact:true})).toBeEnabled()
+})
 const cases=[
  ['material','/metal/material','物料编码','code'],['product','/metal/product','产品编号','code'],['production-line','/metal/production-line','产线编号','code'],['process','/metal/process','工序名称','name'],['staff','/system/user','姓名','nickName'],['role','/system/role','角色名称','roleName'],['factory','/metal/factory','工厂名称','factoryName'],['work-order','/metal/work-order','客户','customer']
 ]
 async function fixture(page:Page,kind='material',root='/metal/material'){
  await page.context().addCookies([{name:'Admin-Token',value:'old-session',url:'http://127.0.0.1:5173'}])
  let release=()=>{},started=false,delay=true,failLatest=false,saved:any,releaseSave=()=>{},saveDelay=false
- const row=(id:string)=>({id,factoryId:kind==='factory'?id:'3',factoryName:'记录'+id,code:'记录'+id,name:'记录'+id,nickName:'记录'+id,roleName:'记录'+id,customer:'记录'+id,phonenumber:'138000000'+id,version:0,materialType:'粉料',metalTypeId:'1',productType:'杆实心',calculationVersion:1,specification:'规格'+id,status:'0',roleIds:['3'],menuIds:[],roleSort:1,productIds:[],processType:1,description:'说明',category:'铱杆实心',dimensions:{diameter:'1',length:'2'},processes:[],purity:'99',weight:'3',area:'1',address:'地址',productionLineIds:[],productionLines:[],orderNo:'WO'+id,productionLineId:'3',ownerId:'3',orderDate:'2026-10-19',canEdit:true,canDelete:true,items:[{productId:'3',quantity:1,plans:[{processId:'3',processName:'测试工序',loss:'0',startTime:'2026-10-20 08:00:00',endTime:'2026-10-20 09:00:00'}]}]})
+ const row=(id:string)=>({id,factoryId:kind==='factory'?id:'3',factoryName:'记录'+id,code:'记录'+id,name:'记录'+id,nickName:'记录'+id,roleName:'记录'+id,customer:'记录'+id,phonenumber:'138000000'+id,version:0,materialType:'粉料',metalTypeId:'1',productType:'杆',calculationVersion:2,specification:'规格'+id,status:'0',roleIds:['3'],menuIds:[],roleSort:1,productIds:[],processType:1,description:'说明',category:'铱杆',dimensions:{innerDiameter:'0',outerDiameter:'1',length:'2'},volume:'1.57',storageConfiguration:kind==='product'?{steps:[{sequenceNo:1,processId:'3',measurementMode:'PIECE',outputCategory:'PRODUCT'}]}:{form:'POWDER',measurementMode:'WEIGHT'},processes:[{processId:'3',processName:'测试选项',measurementMode:'PIECE',loss:'0',lossUnit:'PERCENT'}],purity:'99',weight:'3',area:'1',address:'地址',productionLineIds:[],productionLines:[],orderNo:'WO'+id,productionLineId:'3',ownerId:'3',orderDate:'2026-10-19',canEdit:true,canDelete:true,items:[{productId:'3',quantity:1,plans:[{processId:'3',processName:'测试工序',loss:'0',startTime:'2026-10-20 08:00:00',endTime:'2026-10-20 09:00:00'}]}]})
  await page.route('**/dev-api/**',async r=>{
  const path=new URL(r.request().url()).pathname.replace('/dev-api','');let out:any={code:200,data:[],rows:[],total:0}
  if(path==='/getInfo')out={code:200,user:{userId:1,userName:'admin'},roles:['admin'],permissions:['*:*:*']}
@@ -14,12 +53,18 @@ async function fixture(page:Page,kind='material',root='/metal/material'){
  else if(path===root+'/11'){started=true;if(delay)await new Promise<void>(resolve=>release=resolve);out.data=row('11')}
  else if(path===root+'/22')out=failLatest?{code:500,msg:'模拟最新请求失败'}:{code:200,data:row('22')}
  else if(path===root&&r.request().method()==='PUT'){saved=r.request().postDataJSON();if(saveDelay)await new Promise<void>(resolve=>releaseSave=resolve)}
- else if(path==='/metal/product/calculation-rule')out.data={piValue:'3.141593'}
+ else if(path==='/metal/metal-types')out.data=[{id:'1',name:'铱'}]
+ else if(path==='/metal/product/calculation-rule')out.data=[{metalTypeId:'1',version:0,density:'22.65'}]
  else if(path.endsWith('/number/reserve'))out.data='NEW-ORDER'
+ else if(path==='/metal/filter-options/factories')out={code:200,rows:[{id:'3',name:'测试选项'}],hasMore:false}
  else if(path.includes('/options/'))out.data=[{id:'3',name:'测试选项',hasProcesses:true}]
  await r.fulfill({json:out})
  })
  await page.goto(root)
+ if(['production-line','material','product','process'].includes(kind)){
+  await page.getByRole('search').getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown')
+  await page.getByRole('option',{name:'测试选项',exact:true}).click()
+ }
  return {get started(){return started},release:()=>release(),set delay(v:boolean){delay=v},set failLatest(v:boolean){failLatest=v},get saved(){return saved},set saveDelay(v:boolean){saveDelay=v},releaseSave:()=>releaseSave()}
 }
 for(const [kind,root,label,key] of cases)test(kind+' latest editor keeps B input and submits B',async({page})=>{

@@ -34,6 +34,7 @@
       <el-alert v-if="saveError" type="error" :closable="false" :title="saveError" />
       <div v-if="unknown" class="submission-actions"><el-button :loading="submitting" @click="verifySubmission">核实保存结果</el-button><el-button :disabled="submitting || !notFound" @click="submitPayload">重新提交原请求</el-button></div>
       <el-alert v-if="!detailMode && selectionIssues" :title="selectionIssues" type="warning" :closable="false" />
+      <el-alert v-else-if="!detailMode && refreshNotice" :title="refreshNotice" type="info" :closable="false" />
       <el-form label-position="top" :disabled="detailMode || submitting || unknown || checkingSave || customerOpen" v-loading="loading && !loaded" @submit.prevent>
         <h3>基础信息</h3>
         <div class="form-grid">
@@ -43,22 +44,30 @@
         <h3>客户与加工信息</h3>
         <div class="form-grid">
           <el-form-item label="客户名称" required><div class="customer-control"><el-select v-model="draft.customerId" aria-label="客户名称" clearable filterable placeholder="请选择客户" :disabled="detailMode || submitting || unknown || checkingSave || customerOpen || !loaded" no-data-text="本厂暂无客户" @visible-change="visible => visible && autoRefresh([0])"><el-option v-for="c in options(customers, draft.customerId, 0)" :key="c.id" :value="c.id" :label="c.name" :disabled="!!c.invalid" /></el-select><el-button v-if="!detailMode && has('metal:customer:add')" :disabled="submitting || unknown || checkingSave || customerOpen || !factoryId || !!pendingCustomerId" @click="customerOpen = true">添加客户</el-button></div></el-form-item>
-          <el-form-item label="加工类型" required><el-select v-model="draft.processingType" aria-label="加工类型" @change="draft.weight = ''; draft.arrivals=[]"><el-option label="来料定制" value="MATERIAL_CUSTOM" /><el-option label="直接定制" value="DIRECT_CUSTOM" /><el-option label="欠料定制" value="SHORTAGE_CUSTOM" /></el-select></el-form-item>
+          <el-form-item label="加工类型" required><el-select v-model="draft.processingType" aria-label="加工类型" @change="draft.weight = ''; draft.arrivals=[]; draft.shortageMaterials=[]"><el-option label="来料定制" value="MATERIAL_CUSTOM" /><el-option label="直接定制" value="DIRECT_CUSTOM" /><el-option label="欠料定制" value="SHORTAGE_CUSTOM" /></el-select></el-form-item>
           <template v-if="selectedCustomer">
             <el-form-item v-for="field in customerFields" :key="field.key" :label="field.label"><el-input :model-value="String(selectedCustomer[field.key] || '')" readonly /></el-form-item>
           </template>
-          <el-form-item v-if="draft.processingType === 'MATERIAL_CUSTOM'&&editId&&!draft.arrivals.length" label="历史客户来料净重（g）"><el-input v-model="draft.weight" class="incoming-weight" aria-label="历史客户来料净重（g）" inputmode="decimal" maxlength="17" @blur="normalizeWeight" /></el-form-item>
-          <el-form-item label="产线" required><el-select :model-value="draft.lineId" aria-label="产线" filterable :disabled="detailMode || submitting || unknown || checkingSave || customerOpen || !loaded" placeholder="请选择产线" no-data-text="本厂暂无产线" @visible-change="visible => visible && autoRefresh([1, 3])" @change="changeLine"><el-option v-for="line in options(lines, draft.lineId, 1)" :key="line.id" :value="line.id" :label="line.name" :disabled="!!line.invalid" /></el-select></el-form-item>
           <el-form-item label="开单日期" required><el-date-picker v-model="draft.orderDate" aria-label="开单日期" type="date" value-format="YYYY-MM-DD" :clearable="false" /></el-form-item>
           <el-form-item label="负责人" required><el-select v-model="draft.ownerId" aria-label="负责人" filterable :disabled="detailMode || submitting || unknown || checkingSave || customerOpen || !loaded" placeholder="请选择负责人" no-data-text="本厂暂无启用人员" @visible-change="visible => visible && autoRefresh([2])"><el-option v-for="person in options(staff, draft.ownerId, 2)" :key="person.id" :value="person.id" :label="person.nickName" :disabled="!!person.invalid" /></el-select></el-form-item>
         </div>
-        <ArrivalEditor v-if="draft.processingType==='MATERIAL_CUSTOM'&&(!editId||draft.arrivals.length>0)" ref="arrivalEditor" v-model="draft.arrivals" :factory-id="factoryId" :disabled="detailMode||submitting||unknown" @total="value=>draft.weight=value"/>
+        <ArrivalEditor v-if="draft.processingType==='MATERIAL_CUSTOM'" ref="arrivalEditor" :view-history="detailMode && !editId" v-model="draft.arrivals" :factory-id="factoryId" :disabled="detailMode||submitting||unknown" @total="value=>draft.weight=value"/>
+        <ArrivalEditor v-if="draft.processingType==='SHORTAGE_CUSTOM'" ref="shortageEditor" shortage :saved-rows="savedShortageRows" v-model="draft.shortageMaterials" :factory-id="factoryId" :disabled="detailMode||submitting||unknown"/>
         <h3>产品配置</h3>
         <div v-for="(group, index) in draft.products" :key="group.key" class="product-group">
           <div class="product-heading"><span>产品 {{ index + 1 }}</span><el-button v-if="!detailMode" link type="danger" :disabled="submitting || unknown || checkingSave || customerOpen || draft.products.length === 1" @click="draft.products.splice(index, 1)">移除</el-button></div>
-          <div class="form-grid">
-            <el-form-item label="选择产品" required><el-select v-model="group.productId" :aria-label="`选择产品 ${index + 1}`" filterable :disabled="detailMode || submitting || unknown || checkingSave || customerOpen || !loaded || !draft.lineId" :placeholder="!draft.lineId?'请先选择产线':!loaded?'基础资料尚未加载完成':'请选择产品'" no-data-text="该产线未关联本厂产品" @visible-change="visible => visible && autoRefresh([1, 3])" @change="selectProduct(group)"><el-option v-for="product in options(lineProducts, group.productId, 3)" :key="product.id" :value="product.id" :label="`${product.name}（${product.code || '—'}）`" :disabled="!!product.invalid" /></el-select></el-form-item>
+          <div class="form-grid product-fields">
+          <el-form-item label="产线" required><el-select :model-value="group.lineId" :aria-label="index === 0 ? '产线' : `产线 ${index + 1}`" filterable :disabled="detailMode || submitting || unknown || checkingSave || customerOpen || !loaded" placeholder="请选择产线" no-data-text="本厂暂无产线" @visible-change="visible => visible && autoRefresh([1, 3])" @change="id => changeLine(group, id)"><el-option v-for="line in options(lines, group.lineId, 1)" :key="line.id" :value="line.id" :label="line.name" :disabled="!!line.invalid" /></el-select></el-form-item>
+            <el-form-item label="选择产品" required><el-select v-model="group.productId" :aria-label="`选择产品 ${index + 1}`" filterable :disabled="detailMode || submitting || unknown || checkingSave || customerOpen || !loaded || !group.lineId" :placeholder="!group.lineId?'请先选择产线':!loaded?'基础资料尚未加载完成':'请选择产品'" no-data-text="该产线未关联本厂产品" @visible-change="visible => visible && autoRefresh([1, 3])" @change="selectProduct(group)"><el-option v-for="product in options(lineProducts(group.lineId), group.productId, 3)" :key="product.id" :value="product.id" :label="`${product.name}（${product.code || '—'}）`" :disabled="!!product.invalid" /></el-select></el-form-item>
             <el-form-item label="产品数量" required><el-input-number v-model="group.quantity" :aria-label="`产品数量 ${index + 1}`" :min="1" :step="1" /></el-form-item>
+            <el-form-item label="合同约定加工损耗">
+              <div class="product-loss" :class="{'loss-breakdown': group.processes.length > 1}">
+                <span v-if="!group.processes.length">—</span>
+                <div v-for="step in group.processes" :key="step.processId" class="loss-row">
+                  <span v-if="group.processes.length > 1">{{ step.processName }}</span><strong>{{ contractLossText(step) }}</strong>
+                </div>
+              </div>
+            </el-form-item>
           </div>
           <el-table :data="group.processes" border>
             <el-table-column prop="processName" label="工序名称" min-width="150" />
@@ -85,21 +94,19 @@ import useUserStore from '@/store/modules/user'
 import CustomerCreateDialog from '@/components/CustomerCreateDialog/index.vue'
 import ArrivalEditor from './ArrivalEditor.vue'
 import ProductionFlow from './ProductionFlow.vue'
+import { contractLossText } from './contract-loss'
 import {useStorage} from '../storage-live/client'
 import { useActionPermission } from '@/composables/useActionPermission'
 
-function normalizeWeight() {
-  const value = draft.value.weight.trim()
-  if (/^\d{1,14}(\.\d{1,2})?$/.test(value)) draft.value.weight = roundDecimal(value)
-}
-
 type Factory = { id: string; name: string }
 type CatalogRow = { id: string; factoryId: string; name: string; [key: string]: any }
-type Process = { processId: string; processName: string; start?: string; end?: string }
-type Group = { key: number; productId: string; quantity: number | undefined; processes: Process[] }
+type Process = { processId: string; processName: string; loss?: string | number | null; lossUnit?: string; start?: string; end?: string }
+type Group = { key: number; id?: string; lineId: string; productId: string; quantity: number | undefined; processes: Process[] }
 type Order = { canEdit?:boolean;canDelete?:boolean;disabledReason?:string;status:string;version: number; id: string; number: string; factoryId: string; factory: string; customer: string; line: string; owner: string; weight: string | null; creator: string; createdAt: string }
-type Payload = { arrivals:any[];factoryId: string; requestId: string; customerId: string | null; processingType: string; weight: string | null; lineId: string; ownerId: string; orderDate: string; products: { productId: string; quantity: number; processes: { processId: string; start: string | null; end: string | null }[] }[] }
+type Payload = { shortageMaterials?: {materialId:string;netWeight:string;quantity:number|null}[]; arrivals?:any[];factoryId: string; requestId: string; customerId: string | null; processingType: string; weight: string | null; ownerId: string; orderDate: string; products: { id?: string; lineId: string; productId: string; quantity: number; processes: { processId: string; start: string | null; end: string | null }[] }[] }
 const orderStatus:Record<string,string>={CREATED:'已创建',IN_PROGRESS:'加工中',COMPLETED:'已完成',EXCEPTION_CLOSED:'异常关闭'}
+const savedShortageRows=ref<any[]>([])
+const shortageEditor=ref<InstanceType<typeof ArrivalEditor>>()
 const arrivalEditor=ref<InstanceType<typeof ArrivalEditor>>(),flow=ref<InstanceType<typeof ProductionFlow>>()
 const {state:storageState}=useStorage()
 const route = useRoute(), router = useRouter()
@@ -122,19 +129,22 @@ let payload: Payload | null = null
 let requestEpoch = 0, factoryEpoch = 0, listEpoch = 0, writeEpoch = 0, groupKey = 0, initialDraft = ''
 const pad = (n: number) => String(n).padStart(2, '0')
 function localTime(date = new Date()) { return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` }
-function newGroup(): Group { return { key: ++groupKey, productId: '', quantity: 1, processes: [] } }
-function newDraft() { return { customerId: '', processingType: 'MATERIAL_CUSTOM', arrivals:[] as any[], weight: '', lineId: '', orderDate: localTime().slice(0, 10), ownerId: '', products: [newGroup()] } }
+function newGroup(): Group { return { key: ++groupKey, lineId: '', productId: '', quantity: 1, processes: [] } }
+function newDraft() { return { customerId: '', processingType: 'MATERIAL_CUSTOM', shortageMaterials:[] as any[], arrivals:[] as any[], weight: '', orderDate: localTime().slice(0, 10), ownerId: '', products: [newGroup()] } }
 const draft = ref(newDraft())
 const factoryName = computed(() => detailMode.value ? detailFactory.value : factories.value.find(f => f.id === factoryId.value)?.name || '')
 const selectedCustomer = computed(() => customers.value.find(c => c.id === draft.value.customerId) || archives[0].get(draft.value.customerId))
-const lineProducts = computed(() => { const ids = lines.value.find(l => l.id === draft.value.lineId)?.productIds || []; return products.value.filter(p => ids.map(String).includes(p.id)) })
+function lineProducts(lineId: string) {
+  const ids = new Set((lines.value.find(line => line.id === lineId)?.productIds || []).map(String))
+  return products.value.filter(product => ids.has(product.id))
+}
 const ready = computed(() => loaded.value && !loading.value && !catalogError.value)
 const dirty = () => dialog.value && !detailMode.value && JSON.stringify(draft.value) !== initialDraft
 const customerFields = [{ key: 'companyName', label: '客户公司名称' }, { key: 'address', label: '客户地址' }, { key: 'contactName', label: '联络人名称' }, { key: 'contactPhone', label: '联络人电话' }, { key: 'department', label: '部门' }]
 const catalogSources = [
   { url: '/metal/customer/list', permission: 'metal:customer:list', label: '客户' },
   { url: '/metal/production-line/list', permission: 'metal:production-line:list', label: '产线' },
-  { url: '/system/user/list', permission: 'system:user:list', label: '人员' },
+  { url: '/metal/options/production-owners', permission: '', label: '负责人' },
   { url: '/metal/product/list', permission: 'metal:product:list', label: '产品' }
 ]
 async function loadFactories() {
@@ -157,21 +167,28 @@ function options(rows: CatalogRow[], id: string, kind: number): CatalogRow[] {
 }
 const selectionIssues = computed(() => {
   const issues: string[] = []
-  for (const [id, rows, label] of [[draft.value.customerId, customers.value, '客户'], [draft.value.lineId, lines.value, '产线'], [draft.value.ownerId, staff.value, '负责人']] as const)
+  for (const [id, rows, label] of [[draft.value.customerId, customers.value, '客户'], [draft.value.ownerId, staff.value, '负责人']] as const)
     if (id && !rows.some(row => row.id === id)) issues.push(`${label}已失效，请重新选择`)
   for (const group of draft.value.products) {
+    if (group.lineId && !lines.value.some(line => line.id === group.lineId)) issues.push('产线已失效，请重新选择')
     if (!group.productId) continue
-    const product = lineProducts.value.find(p => p.id === group.productId)
+    const product = lineProducts(group.lineId).find(p => p.id === group.productId)
     if (!product) issues.push('产品已失效或不再关联本产线，请重新选择')
     else if (JSON.stringify(group.processes.map(p => p.processId)) !== JSON.stringify((product.processes || []).map((p: Process) => String(p.processId)))) issues.push('工序配置已变化，请展开产品下拉核对')
   }
   return [...new Set(issues)].join('；')
 })
 function selectedFingerprint() {
-  return JSON.stringify([customers.value.find(c => c.id === draft.value.customerId), lines.value.find(l => l.id === draft.value.lineId), staff.value.find(p => p.id === draft.value.ownerId), draft.value.products.map(g => lineProducts.value.find(p => p.id === g.productId))])
+  return JSON.stringify([customers.value.find(c => c.id === draft.value.customerId), staff.value.find(p => p.id === draft.value.ownerId), draft.value.products.map(g => [lines.value.find(l => l.id === g.lineId), lineProducts(g.lineId).find(p => p.id === g.productId)])])
 }
 async function readCatalog(index: number, factory: string, current: () => boolean): Promise<CatalogRow[]> {
   const source = catalogSources[index]
+  if (index === 2) {
+    const result = await request({ url: source.url, params: { factoryId: factory }, quiet: true, isContextCurrent: current })
+    if (!current()) throw new Error('资料上下文已变化')
+    if (!Array.isArray(result.data)) throw new Error('负责人选项响应异常，请重试')
+    return result.data.map((row: CatalogRow) => ({ ...row, factoryId: factory, id: String(row.id) }))
+  }
   if (!has(source.permission)) throw new Error(`缺少${source.label}查看权限，请联系管理员授权`)
   const rows: CatalogRow[] = []
   for (let pageNum = 1; ; pageNum++) {
@@ -211,13 +228,13 @@ async function loadCatalogs(requested = [0, 1, 2, 3]): Promise<boolean> {
         const i = indices[n]
         if (result.status === 'rejected') { sourceErrors.set(i, `${catalogSources[i].label}资料加载失败：${result.reason?.message || '请重试'}`); return }
         targets[i].value.forEach(row => archives[i].set(row.id, row))
-        targets[i].value = i === 2 ? result.value.filter(row => row.status === '0') : result.value
+        targets[i].value = result.value
         targets[i].value.forEach(row => archives[i].set(row.id, row)); sourceErrors.delete(i); sourceReady.add(i)
       })
       let changed = before !== selectedFingerprint()
       if (indices.includes(1) || indices.includes(3)) {
         for (const group of draft.value.products) {
-          const product = lineProducts.value.find(p => p.id === group.productId)
+          const product = lineProducts(group.lineId).find(p => p.id === group.productId)
           if (!product) continue
           const next = (product.processes || []) as Process[], old = new Map(group.processes.map(p => [p.processId, p]))
           const lost = group.processes.filter(p => !next.some(n => String(n.processId) === p.processId) && (p.start || p.end))
@@ -226,7 +243,11 @@ async function loadCatalogs(requested = [0, 1, 2, 3]): Promise<boolean> {
             catch { if (current()) refreshNotice.value = '已保留原工序时间，请重新展开产品下拉核对配置'; continue }
           }
           if (!current() || !draft.value.products.includes(group) || group.productId !== product.id) return false
-          const merged = next.map(p => ({ processId: String(p.processId), processName: p.processName, start: old.get(String(p.processId))?.start, end: old.get(String(p.processId))?.end }))
+          const merged = next.map(p => {
+            const previous = old.get(String(p.processId))
+            const loss = group.id && previous ? previous : p
+            return { loss: loss.loss, lossUnit: loss.lossUnit, processId: String(p.processId), processName: p.processName, start: previous?.start, end: previous?.end }
+          })
           if (JSON.stringify(merged) !== JSON.stringify(group.processes)) changed = true
           group.processes = merged
         }
@@ -256,7 +277,7 @@ function openAdd() {
   if (!factoryId.value || !has('metal:work-order:add')) return
   requestEpoch++; activeRefresh = null; sourceErrors.clear(); sourceReady.clear(); archives.forEach(a => a.clear()); loaded.value = false; refreshNotice.value = ''; pendingCustomerId.value = ''
   editId.value = ''; detailMode.value = false; orderNumber.value = ''; saveError.value = ''; unknown.value = false; notFound.value = false; payload = null
-  draft.value = newDraft(); initialDraft = JSON.stringify(draft.value)
+  savedShortageRows.value=[]; draft.value = newDraft(); initialDraft = JSON.stringify(draft.value)
   customers.value = []; lines.value = []; staff.value = []; products.value = []
   dialog.value = true; void loadCatalogs()
 }
@@ -267,16 +288,19 @@ async function confirmDiscard() {
   try { await ElMessageBox.confirm('放弃尚未保存的工单内容？', '确认关闭', { type: 'warning', confirmButtonText: '放弃', cancelButtonText: '继续填写' }); return true } catch { return false }
 }
 async function closeDialog(done?: () => void) { if (await confirmDiscard()) { requestEpoch++; dialog.value = false; done?.() } }
-async function changeLine(id: string) {
-  if (id === draft.value.lineId) return
-  if (draft.value.products.some(g => g.productId || g.quantity !== 1)) {
-    try { await ElMessageBox.confirm('更换产线将清空已配置的产品和工序时间，是否继续？', '更换产线', { confirmButtonText: '更换', cancelButtonText: '取消', type: 'warning' }) } catch { return }
+async function changeLine(group: Group, id: string) {
+  if (id === group.lineId) return
+  if (group.productId && !lineProducts(id).some(product => product.id === group.productId)) {
+    try { await ElMessageBox.confirm('新产线未关联本行产品，将清除本行产品和工序时间，是否继续？', '更换产线', { confirmButtonText: '更换', cancelButtonText: '取消', type: 'warning' }) } catch { return }
+    if (!dialog.value || !draft.value.products.includes(group)) return
+    group.productId = ''; group.processes = []; group.id = undefined
   }
   if (!dialog.value) return
-  draft.value.lineId = id; draft.value.products = [newGroup()]
+  group.lineId = id
 }
 function selectProduct(group: Group) {
-  group.processes = (lineProducts.value.find(p => p.id === group.productId)?.processes || []).map((p: Process) => ({ processId: String(p.processId), processName: p.processName }))
+  group.id = undefined
+  group.processes = (lineProducts(group.lineId).find(p => p.id === group.productId)?.processes || []).map((p: Process) => ({ loss: p.loss, lossUnit: p.lossUnit, processId: String(p.processId), processName: p.processName }))
 }
 async function saveOrder() {
   if (submitting.value || unknown.value || checkingSave.value || customerOpen.value || !ready.value || !factoryId.value || !has(editId.value ? 'metal:work-order:edit' : 'metal:work-order:add')) return
@@ -287,20 +311,22 @@ async function saveOrder() {
   if (epoch !== requestEpoch || !dialog.value || !ready.value) return
   if (changed || selectionIssues.value) { refreshNotice.value = selectionIssues.value || '所选资料已更新，请核对后再次确认保存'; return }
   refreshNotice.value = ''
-  const data = draft.value, line = lines.value.find(l => l.id === data.lineId), owner = staff.value.find(p => p.id === data.ownerId)
+  const data = draft.value, owner = staff.value.find(p => p.id === data.ownerId)
   let error = ''
-  if (!line || !owner || !data.orderDate) error = '请选择产线、开单日期和负责人'
+  if (!owner || !data.orderDate) error = '请选择开单日期和负责人'
   else if (data.customerId && !selectedCustomer.value) error = '客户已失效，请重新选择'
   else if (!['MATERIAL_CUSTOM', 'DIRECT_CUSTOM', 'SHORTAGE_CUSTOM'].includes(data.processingType)) error = '请选择加工类型'
   else if (data.weight.trim() && !/^\d{1,14}(\.\d{1,2})?$/.test(data.weight.trim())) error = '客户来料净重须为非负数，最多14位整数和2位小数'
-  else if (data.products.some(g => !lineProducts.value.some(p => p.id === g.productId))) error = '请为每组选择本产线的产品'
+  else if (data.products.some(g => !lineProducts(g.lineId).some(p => p.id === g.productId))) error = '请为每组选择本产线的产品'
   else if (data.products.some(g => !Number.isSafeInteger(g.quantity) || Number(g.quantity) < 1 || Number(g.quantity) > 2147483647)) error = '产品数量须为1至2147483647的整数'
   else if (data.products.some(g => g.processes.some(p => p.start && p.end && p.end < p.start))) error = '工序结束时间不得早于开始时间'
   if(!error&&!data.customerId)error='生产工单必须选择客户'
-  if(!error&&data.processingType==='MATERIAL_CUSTOM'&&(!editId.value||data.arrivals.length))error=arrivalEditor.value?.validate()||''
+  if(!error&&data.processingType==='SHORTAGE_CUSTOM'&&data.shortageMaterials.length)error=shortageEditor.value?.validate()??'欠料物料尚未加载成功'
+  if(!error&&data.processingType==='MATERIAL_CUSTOM')error=arrivalEditor.value?.validate()??'来料资料尚未加载成功'
   if (error) { ElMessage.warning(error); return }
   const requestId = newRequestId()
-  payload = { arrivals:data.arrivals, factoryId: factoryId.value, requestId, customerId: data.customerId || null, processingType: data.processingType, weight: data.processingType === 'MATERIAL_CUSTOM' && data.weight.trim() ? roundDecimal(data.weight.trim()) : null, lineId: data.lineId, ownerId: data.ownerId, orderDate: data.orderDate, products: data.products.map(g => ({ productId: g.productId, quantity: g.quantity!, processes: g.processes.map(p => ({ processId: p.processId, start: p.start || null, end: p.end || null })) })) }
+  const shortageMaterials=data.processingType==='SHORTAGE_CUSTOM'?data.shortageMaterials.map(row=>({materialId:row.materialId,netWeight:String(row.netWeight),quantity:row.quantity==null||row.quantity===''?null:Number(row.quantity)})):undefined
+  payload = { shortageMaterials, arrivals:data.arrivals, factoryId: factoryId.value, requestId, customerId: data.customerId || null, processingType: data.processingType, weight: data.processingType === 'MATERIAL_CUSTOM' && data.weight.trim() ? roundDecimal(data.weight.trim()) : null, ownerId: data.ownerId, orderDate: data.orderDate, products: data.products.map(g => ({ id: g.id, lineId: g.lineId, productId: g.productId, quantity: g.quantity!, processes: g.processes.map(p => ({ processId: p.processId, start: p.start || null, end: p.end || null })) })) }
   void submitPayload()
 }
 function newRequestId() {
@@ -374,7 +400,7 @@ async function submitPayload() {
   submitting.value = true; saveError.value = ''; notFound.value = false
   let verify = false, refresh = false
   try {
-    await request({ url: editId.value ? `/metal/production-order/${editId.value}` : '/metal/production-order', method: editId.value ? 'put' : 'post', data: editId.value ? { version: editVersion.value, data: submitted } : submitted, headers: { repeatSubmit: false }, quiet: true, isContextCurrent: current })
+    await request({ url: editId.value ? `/metal/production-order/${editId.value}` : '/metal/production-order', method: editId.value ? 'put' : 'post', data: editId.value ? { version: editVersion.value, data: submitted, explicitItemIds: true } : submitted, headers: { repeatSubmit: false }, quiet: true, isContextCurrent: current })
     if (current()) await savedSuccessfully()
   } catch (error: any) {
     if (!current()) return
@@ -403,7 +429,7 @@ async function verifySubmission() {
 async function openDetail(id: string, editing = false) {
   if (!factoryId.value || !has(editing ? 'metal:work-order:edit' : 'metal:work-order:query') || deleting.value || deletePending.value) return
   editId.value = editing ? id : ''; unknown.value = false; notFound.value = false; payload = null; sourceErrors.clear(); sourceReady.clear(); archives.forEach(a => a.clear()); activeRefresh = null; refreshNotice.value = ''; pendingCustomerId.value = ''
-  detailMode.value = true; detailId.value = id; orderNumber.value = ''; detailFactory.value = ''; dialog.value = true; loaded.value = false; catalogError.value = ''; saveError.value = ''; draft.value = newDraft()
+  savedShortageRows.value=[]; detailMode.value = true; detailId.value = id; orderNumber.value = ''; detailFactory.value = ''; dialog.value = true; loaded.value = false; catalogError.value = ''; saveError.value = ''; draft.value = newDraft()
   customers.value = []; lines.value = []; staff.value = []; products.value = []
   const epoch = ++requestEpoch, factory = factoryId.value
   const current = () => epoch === requestEpoch && dialog.value && factory === factoryId.value
@@ -414,10 +440,18 @@ async function openDetail(id: string, editing = false) {
     const data = result.data
     orderNumber.value = data.number; detailFactory.value = data.factory
     customers.value = data.customerInfo ? [data.customerInfo] : []
-    lines.value = [{ id: data.lineId, name: data.line, factoryId: factory, productIds: data.products.map((g: any) => g.productId) }]
+    const savedLines = new Map<string, CatalogRow>()
+    for (const group of data.products) {
+      const lineId = String(group.lineId ?? data.lineId)
+      const line = savedLines.get(lineId) || { id: lineId, name: group.lineName || data.line, factoryId: factory, productIds: [] }
+      line.productIds.push(String(group.productId))
+      savedLines.set(lineId, line)
+    }
+    lines.value = [...savedLines.values()]
     staff.value = [{ id: data.ownerId, name: data.owner, nickName: data.owner, factoryId: factory }]
     products.value = [...new Map<string, CatalogRow>(data.products.map((g: any) => [g.productId, { ...g.product, factoryId: factory }])).values()]
-    draft.value = { arrivals:data.arrivals||[], customerId: data.customerId || '', processingType: data.processingType, weight: data.weight == null ? '' : roundDecimal(data.weight), lineId: data.lineId, ownerId: data.ownerId, orderDate: data.orderDate, products: data.products.map((g: any) => ({ key: ++groupKey, productId: g.productId, quantity: g.quantity, processes: g.processes })) }
+    savedShortageRows.value=(data.shortageMaterials||[]).map((row:any)=>({...row}))
+    draft.value = { shortageMaterials:data.shortageMaterials||[], arrivals:data.arrivals||[], customerId: data.customerId || '', processingType: data.processingType, weight: data.weight == null ? '' : roundDecimal(data.weight), ownerId: data.ownerId, orderDate: data.orderDate, products: data.products.map((g: any) => ({ key: ++groupKey, id: g.id == null ? undefined : String(g.id), lineId: String(g.lineId ?? data.lineId), productId: g.productId, quantity: g.quantity, processes: g.processes })) }
     loaded.value = true
     if (editing) {
       editVersion.value = data.version; detailMode.value = false; loaded.value = false
@@ -473,6 +507,13 @@ h3::after { content: ''; height: 1px; background: #e2e8f0; flex: 1; }
 :deep(.el-form-item__label) { position: relative; text-align: left; }
 :deep(.el-form-item.is-required .el-form-item__label::before) { position: absolute; left: -12px; margin: 0; }
 :deep(.el-select), :deep(.el-date-editor.el-input), :deep(.el-input-number) { width: 100%; }
+.product-loss { width: 100%; line-height: 1.5; color: var(--el-text-color-regular); }
+.loss-row { padding: 5px 0; }
+.loss-row strong { color: var(--el-text-color-primary); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.loss-breakdown { box-sizing: border-box; padding: 0 10px; background: var(--el-fill-color-lighter); border: 1px solid var(--el-border-color-lighter); border-radius: 4px; }
+.loss-breakdown .loss-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+.loss-breakdown .loss-row + .loss-row { border-top: 1px solid var(--el-border-color-lighter); }
+@media (min-width: 900px) { .product-fields { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr) minmax(0,.75fr) minmax(0,1fr); column-gap: 16px; } }
 @media (max-width: 650px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .preview-note { margin-left: 0; } .product-group { padding: 8px; } }
 </style>
 <style>

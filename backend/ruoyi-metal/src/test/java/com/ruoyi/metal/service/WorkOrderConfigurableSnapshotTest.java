@@ -13,7 +13,7 @@ import static org.mockito.ArgumentMatchers.*;
 
 class WorkOrderConfigurableSnapshotTest {
     @Test void newlyCapturedProductUsesConfigurableMarkerWithoutChangingLossOrMetalFields() throws Exception {
-        var p=new ProductRecord();p.setCode("P20");p.setName("产品");p.setCategory("铱杆实心");p.setDimensions(Map.of("diameter","1"));p.setMetalTypeId(9L);
+        var p=new ProductRecord();p.setCalculationVersion(2);p.setCode("P20");p.setName("产品");p.setCategory("铱杆");p.setProductType("杆");p.setMetalTypeName("铱");p.setDimensions(Map.of("innerDiameter","0","outerDiameter","1","length","2"));p.setMetalTypeId(9L);
         var method=WorkOrderService.class.getDeclaredMethod("snapshot",ProductRecord.class);method.setAccessible(true);
         var snapshot=(Map<?,?>)method.invoke(new WorkOrderService(null,null,null,null),p);
         assertEquals(3,snapshot.get("measurementPolicyVersion"));
@@ -34,7 +34,7 @@ class WorkOrderConfigurableSnapshotTest {
             });
             var snapshot=new LinkedHashMap<String,Object>(Map.of("name","历史产品","metalTypeId","9","lossRateBasis","NET_INPUT"));
             if(marker!=null)snapshot.put("measurementPolicyVersion",marker);
-            var step=new LinkedHashMap<String,Object>(Map.of("processId","30","processName","历史融定","measurementMode","WEIGHT","lossUnit","G_PER_PIECE","loss","9.123456","processRole","SMELTING","outputStage","FINISHED"));
+            var step=new LinkedHashMap<String,Object>(Map.of("processId","30","processName","历史融定","measurementMode","WEIGHT","lossUnit","PERCENT","loss","9.123456","processRole","SMELTING","outputStage","FINISHED"));
             var previous=Map.<String,Object>of("id","10","productId","20","snapshot",snapshot,"plans",List.of(step));
             var start=LocalDateTime.of(2026,11,4,9,0);
             var item=new WorkOrderRequest.Item(10L,20L,5,List.of(new WorkOrderRequest.Plan(30L,start,start.plusHours(1),null)));

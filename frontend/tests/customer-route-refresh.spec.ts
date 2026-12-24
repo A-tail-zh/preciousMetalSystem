@@ -11,7 +11,8 @@ async function setup(page:Page,admin=true){
   else if(path==='/getRouters'){
    routerRequests++;if(hold)await new Promise<void>(resolve=>release=resolve)
    result.data=[{name:'Metal',path:'/metal',component:'Layout',children:[{name:'Factory',path:'factory',component:'metal/factory/index'},...(customerAvailable&&admin?[{name:'Customer',path:'customer',component:'metal/customer/index'}]:[])]}]
-  }else if(path==='/metal/customer/list')customerRequests++
+  }else if(path==='/metal/filter-options/factories')result={code:200,rows:[{id:'7',name:'甲厂'}],hasMore:false}
+  else if(path==='/metal/customer/list')customerRequests++
   await route.fulfill({json:result})
  })
  await page.goto('/metal/factory');await expect(page.locator('.factory-page')).toBeVisible()
@@ -21,7 +22,10 @@ async function setup(page:Page,admin=true){
 test('existing admin tab refreshes authorized routes when customer menu is added',async({page})=>{
  const state=await setup(page);expect(state.routerRequests).toBe(1);state.enable()
  await page.getByRole('link',{name:'客户管理',exact:true}).click()
- await expect(page.locator('.customer-page')).toBeVisible();expect(state.routerRequests).toBe(2);await expect.poll(()=>state.customerRequests).toBe(1)
+ await expect(page.locator('.customer-page')).toBeVisible();expect(state.routerRequests).toBe(2);await expect.poll(()=>state.customerRequests).toBe(0)
+ await page.getByRole('search').getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown')
+ await page.getByRole('option',{name:'甲厂',exact:true}).click()
+ await expect.poll(()=>state.customerRequests).toBe(1)
 })
 test('route refresh preserves query and hash',async({page})=>{
  const state=await setup(page);state.enable()

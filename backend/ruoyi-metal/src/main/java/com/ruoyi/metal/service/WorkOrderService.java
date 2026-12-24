@@ -1,12 +1,14 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.util.*;
 import java.math.BigDecimal;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.sql.*;
 import java.math.BigDecimal;
-import java.security.MessageDigest;
+
 import java.nio.charset.StandardCharsets;
 
 import org.springframework.stereotype.Service;
@@ -209,11 +211,7 @@ public class WorkOrderService {
     }
 
     private String hash(WorkOrderRequest request) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(request.fingerprintInput().getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        return DigestUtils.sha256Hex(request.fingerprintInput().getBytes(StandardCharsets.UTF_8));
     }
 
     private Map<String, Object> snapshot(ProductRecord product) {
@@ -223,16 +221,16 @@ public class WorkOrderService {
         value.put("name", product.getName());
         value.put("category", product.getCategory());
         value.put("calculationVersion",ProductService.version(product));
-        value.put("metalTypeId",product.getMetalTypeId()==null?"1":product.getMetalTypeId().toString());
-        value.put("metalTypeName",product.getMetalTypeName()==null?"铱":product.getMetalTypeName());
-        value.put("productType",product.getProductType()==null?ProductTypes.legacy(product.getCategory()):product.getProductType());
+        if(product.getMetalTypeId()==null||product.getMetalTypeName()==null)throw new ServiceException("产品金属资料缺失");
+        value.put("metalTypeId",product.getMetalTypeId().toString());
+        value.put("metalTypeName",product.getMetalTypeName());
+        value.put("productType",product.getProductType());
         value.put("specification", product.getSpecification());
-        var dimensionSnapshot=new TreeMap<String,String>();
-        if(ProductService.version(product)==2)dimensionSnapshot.putAll(ProductGeometry.normalize(product.getProductType(),product.getDimensions()));
-        else product.getDimensions().forEach((key,v)->dimensionSnapshot.put(key,BusinessDecimal.positive(new BigDecimal(v),"尺寸").toPlainString()));
-        value.put("dimensions", dimensionSnapshot);
+        ProductService.version(product);
+        value.put("dimensions",product.getDimensions());
         value.put("dimensionUnit", "cm");
-        if(ProductService.version(product)==2&&product.getDimensions().containsKey("angle"))value.put("dimensionUnits",Map.of("angle","°"));
+        if(product.getDimensions().containsKey("volume"))value.put("dimensionUnits",Map.of("volume","cm³"));
+        if(product.getDimensions().containsKey("angle"))value.put("dimensionUnits",Map.of("angle","°"));
         value.put("volume", product.getVolume() == null ? null : BusinessDecimal.display(product.getVolume()));
         value.put("purity", product.getPurity() == null ? null : BusinessDecimal.display(product.getPurity()));
         value.put("weight", product.getWeight() == null ? null : BusinessDecimal.display(product.getWeight()));
@@ -315,7 +313,7 @@ public class WorkOrderService {
                     s.put("loss", BusinessDecimal.display(step.getLoss()));
                     s.put("measurementMode",step.getMeasurementMode());
                     s.put("lossUnit",step.getLossUnit());
-                    if(!"PERCENT".equals(step.getLossUnit()))throw invalid("产品工序尚为历史g/件，请先配置理论损耗百分比");
+                    if(!"PERCENT".equals(step.getLossUnit()))throw invalid("产品工序损耗单位必须为百分比");
                     steps.add(s);
                 }
             }
@@ -363,7 +361,7 @@ public class WorkOrderService {
     }
 
     private Map<String,Object> process(Long processId){
-        var rows=jdbc.queryForList("SELECT CAST(p.process_id AS CHAR) processId,p.process_name processName,t.type_name typeName FROM metal_process p JOIN metal_process_type t ON t.type_id=p.process_type WHERE p.process_id=? AND p.del_flag='0'",processId);
+        var rows=jdbc.queryForList("SELECT CAST(p.process_id AS CHAR) processId,p.process_name processName,COALESCE(t.type_name,p.process_name) typeName FROM metal_process p LEFT JOIN metal_process_type t ON t.type_id=p.process_type AND t.factory_id=p.factory_id WHERE p.process_id=? AND p.del_flag='0'",processId);
         if(rows.isEmpty())throw invalid("工序或工序类型不存在或已删除");
         return rows.get(0);
     }
@@ -449,8 +447,7 @@ public class WorkOrderService {
     @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public List<Map<String,Object>> reports(Long work){
         access(header(work,false));
-        var result=jdbc.queryForList("SELECT CAST(r.report_id AS CHAR) id,CAST(r.batch_id AS CHAR) batchId,CAST(r.item_id AS CHAR) itemId,CAST(r.process_id AS CHAR) processId,b.batch_no batchNo,JSON_UNQUOTE(JSON_EXTRACT(COALESCE(i.material_snapshot,i.product_snapshot),'$.name')) productName,s.process_name processName,b.process_role processRole,b.output_stage outputStage,b.measurement_mode measurementMode,r.loss_unit lossUnit,r.loss_rate_basis lossRateBasis,CAST(r.loss_rate_denominator_weight AS CHAR) lossRateDenominatorWeight,CAST(r.theoretical_loss AS CHAR) theoreticalLoss,CAST(r.loss_weight AS CHAR) lossWeight,CAST(r.issued_weight AS CHAR) issuedWeight,CAST(r.returned_weight AS CHAR) returnedWeight,(SELECT COALESCE(SUM(COALESCE(l.processor_net_weight,l.net_weight)),0) FROM metal_warehouse_order o JOIN metal_warehouse_order_line l ON l.order_id=o.order_id WHERE o.batch_id=r.batch_id AND o.status='POSTED' AND o.type IN ('RAW_PROCESS_IN','SEMI_IN','FINISHED_IN')) outputWeight,r.handover_difference handoverDifference,r.keeper_received_weight keeperReceivedWeight,r.processor_output_weight processorOutputWeight,r.processor_returned_weight processorReturnedWeight,r.status,DATE_FORMAT(r.create_time,'%Y-%m-%d %H:%i:%s') settledTime,CASE WHEN r.loss_unit='PERCENT' THEN CAST(r.loss_rate_percent AS CHAR) ELSE NULL END lossRatePercent FROM metal_work_report r JOIN metal_process_batch b ON b.batch_id=r.batch_id JOIN metal_work_order_item i ON i.item_id=r.item_id JOIN metal_work_order_step s ON s.item_id=r.item_id AND s.process_id=r.process_id WHERE b.work_order_id=? AND b.status='SETTLED' AND r.voided=FALSE ORDER BY r.create_time DESC,r.report_id DESC",work);
-        for(var row:result)if(!"PERCENT".equals(row.get("lossUnit"))){var loss=new BigDecimal(row.get("lossWeight").toString());var issued=new BigDecimal(row.get("issuedWeight").toString());var returned=new BigDecimal(row.get("returnedWeight").toString());var net=issued.subtract(returned).add(new BigDecimal(row.get("outputWeight").toString()));row.put("lossRatePercent",ReportMetrics.percentage(loss,net,loss.compareTo(issued.subtract(returned))==0));}
+        var result=jdbc.queryForList("SELECT CAST(r.report_id AS CHAR) id,CAST(r.batch_id AS CHAR) batchId,CAST(r.item_id AS CHAR) itemId,CAST(r.process_id AS CHAR) processId,b.batch_no batchNo,JSON_UNQUOTE(JSON_EXTRACT(COALESCE(i.material_snapshot,i.product_snapshot),'$.name')) productName,s.process_name processName,b.process_role processRole,b.output_stage outputStage,b.measurement_mode measurementMode,r.loss_unit lossUnit,r.loss_rate_basis lossRateBasis,CAST(r.loss_rate_denominator_weight AS CHAR) lossRateDenominatorWeight,CAST(r.theoretical_loss AS CHAR) theoreticalLoss,CAST(r.loss_weight AS CHAR) lossWeight,CAST(r.issued_weight AS CHAR) issuedWeight,CAST(r.returned_weight AS CHAR) returnedWeight,(SELECT COALESCE(SUM(COALESCE(l.processor_net_weight,l.net_weight)),0) FROM metal_warehouse_order o JOIN metal_warehouse_order_line l ON l.order_id=o.order_id WHERE o.batch_id=r.batch_id AND o.status='POSTED' AND o.type IN ('RAW_PROCESS_IN','SEMI_IN','FINISHED_IN')) outputWeight,r.handover_difference handoverDifference,r.keeper_received_weight keeperReceivedWeight,r.processor_output_weight processorOutputWeight,r.processor_returned_weight processorReturnedWeight,r.status,DATE_FORMAT(r.create_time,'%Y-%m-%d %H:%i:%s') settledTime,CAST(r.loss_rate_percent AS CHAR) lossRatePercent FROM metal_work_report r JOIN metal_process_batch b ON b.batch_id=r.batch_id JOIN metal_work_order_item i ON i.item_id=r.item_id JOIN metal_work_order_step s ON s.item_id=r.item_id AND s.process_id=r.process_id WHERE b.work_order_id=? AND b.status='SETTLED' AND r.voided=FALSE ORDER BY r.create_time DESC,r.report_id DESC",work);
         return result;
     }
 
@@ -487,7 +484,9 @@ public class WorkOrderService {
             for (int i = 0; i < item.steps().size(); i++) {
                 var step = item.steps().get(i);
                 var plan = item.input().plans().get(i);
-                jdbc.update("INSERT INTO metal_work_order_step(item_id,process_id,sequence_no,process_name,theoretical_loss,start_time,end_time,measurement_mode,loss_unit,process_role,output_stage) VALUES(?,?,?,?,?,?,?,?,?,?,?)", itemId, plan.processId(), i + 1, text(step, "processName"), new BigDecimal(text(step, "loss")), Timestamp.valueOf(plan.startTime()), Timestamp.valueOf(plan.endTime()),SemiMeasurementRules.mode(step.get("measurementMode")),Objects.toString(step.get("lossUnit"),"G_PER_PIECE"),step.get("processRole"),step.get("outputStage"));
+                String lossUnit=Objects.toString(step.get("lossUnit"),"");
+                if(!"PERCENT".equals(lossUnit))throw new ServiceException("工序损耗单位缺失或无效");
+                jdbc.update("INSERT INTO metal_work_order_step(item_id,process_id,sequence_no,process_name,theoretical_loss,start_time,end_time,measurement_mode,loss_unit,process_role,output_stage) VALUES(?,?,?,?,?,?,?,?,?,?,?)", itemId, plan.processId(), i + 1, text(step, "processName"), new BigDecimal(text(step, "loss")), Timestamp.valueOf(plan.startTime()), Timestamp.valueOf(plan.endTime()),SemiMeasurementRules.mode(step.get("measurementMode")),lossUnit,step.get("processRole"),step.get("outputStage"));
             }
         }
     }
@@ -677,9 +676,8 @@ public class WorkOrderService {
     public List<Map<String,Object>> rawProcesses(Long factoryId){
         scope.check(factoryId);
         var result=new ArrayList<Map<String,Object>>();
-        for(var process:jdbc.queryForList("SELECT CAST(p.process_id AS CHAR) id,p.process_name name,t.type_name typeName FROM metal_process p JOIN metal_process_type t ON t.type_id=p.process_type WHERE p.del_flag='0' AND p.factory_id=? AND t.factory_id=p.factory_id ORDER BY p.process_id",factoryId)){
-            try{ProcessingPolicy.route("RAW_PROCESSING",List.of(text(process,"typeName")),List.of("WEIGHT"));result.add(process);}
-            catch(ServiceException ignored){}
+        for(var process:jdbc.queryForList("SELECT CAST(p.process_id AS CHAR) id,p.process_name name,COALESCE(t.type_name,p.process_name) typeName FROM metal_process p LEFT JOIN metal_process_type t ON t.type_id=p.process_type AND t.factory_id=p.factory_id WHERE p.del_flag='0' AND p.factory_id=? ORDER BY p.process_id",factoryId)){
+            if(ProcessingPolicy.rawPreparation(text(process,"typeName")))result.add(process);
         }
         return result;
     }

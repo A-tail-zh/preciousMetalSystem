@@ -316,7 +316,7 @@ public class WarehouseController extends BaseController {
     @PreAuthorize("@ss.hasPermi('metal:warehouse-order:add')")
     @Log(title = "仓储过账", businessType = BusinessType.INSERT)
     public AjaxResult post(@Valid @RequestBody Order input) {
-        var result=workflow.single(input);return success(result).put("id",result.get("id")).put("flowId",result.get("flowId"));
+        var result=workflow.single(input,WarehouseImportController::read);return success(result).put("id",result.get("id")).put("flowId",result.get("flowId"));
     }
 
     /**

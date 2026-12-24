@@ -7,7 +7,6 @@ import jakarta.validation.constraints.*;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.SecurityUtils;
@@ -56,7 +55,7 @@ public class TypeManagementService {
     }
     public static String validName(Kind k,String name){
         String clean=name==null?"":name.strip();if(clean.isEmpty()||clean.length()>100)throw new ServiceException("类型名称须为1至100个字符",400);
-        if(k==Kind.PRODUCT&&!ProductTypes.ALL.contains(clean))throw new ServiceException("只能选择已有计算公式对应的产品类型",400);
+        if(k==Kind.PRODUCT&&!ProductTypes.ALL.contains(clean))throw new ServiceException("请选择系统支持的产品类型",400);
         return clean;
     }
     private Map<String,Object> lock(Kind k,Long id,Long factory){
@@ -73,8 +72,7 @@ public class TypeManagementService {
     public Map<String,Object> create(String kind,Write input){
         Kind k=allow(kind,"add");String name=validName(k,input.name());String category=validCategory(k,input.materialCategory());Long factory=scope.resolveFactory(input.factoryId());scope.lockFactories(List.of(factory));
         var key=new GeneratedKeyHolder();
-        try{jdbc.update(connection->{var s=connection.prepareStatement("INSERT INTO "+k.table+"(factory_id,"+k.nameColumn()+",create_by,update_by"+(k==Kind.MATERIAL?",material_category":"")+") VALUES(?,?,?,?"+(k==Kind.MATERIAL?",?":"")+")",Statement.RETURN_GENERATED_KEYS);s.setLong(1,factory);s.setString(2,name);s.setString(3,SecurityUtils.getUsername());s.setString(4,SecurityUtils.getUsername());if(k==Kind.MATERIAL)s.setString(5,category);return s;},key);}
-        catch(DuplicateKeyException e){throw new ServiceException("当前工厂已存在同名类型",409);}
+        jdbc.update(connection->{var s=connection.prepareStatement("INSERT INTO "+k.table+"(factory_id,"+k.nameColumn()+",create_by,update_by"+(k==Kind.MATERIAL?",material_category":"")+") VALUES(?,?,?,?"+(k==Kind.MATERIAL?",?":"")+")",Statement.RETURN_GENERATED_KEYS);s.setLong(1,factory);s.setString(2,name);s.setString(3,SecurityUtils.getUsername());s.setString(4,SecurityUtils.getUsername());if(k==Kind.MATERIAL)s.setString(5,category);return s;},key);
         return read(k,Objects.requireNonNull(key.getKey()).longValue(),factory);
     }
     @Transactional(rollbackFor=Exception.class)
@@ -83,8 +81,7 @@ public class TypeManagementService {
         var row=lock(k,id,factory);version(row,input.version());
         if(!name.equals(row.get("name"))||(k==Kind.MATERIAL&&row.get("materialCategory")!=null&&!Objects.equals(category,row.get("materialCategory"))))requireUnused(k,id,factory,row.get("name").toString());
         var values=new ArrayList<Object>(List.of(name,SecurityUtils.getUsername()));if(k==Kind.MATERIAL)values.add(category);values.addAll(List.of(id,factory,input.version()));
-        try{if(jdbc.update("UPDATE "+k.table+" SET "+k.nameColumn()+"=?,version=version+1,update_by=?,update_time=NOW()"+(k==Kind.MATERIAL?",material_category=?":"")+" WHERE "+k.pk+"=? AND factory_id=? AND version=?",values.toArray())!=1)throw new ServiceException("类型资料已变化，请重新加载",409);}
-        catch(DuplicateKeyException e){throw new ServiceException("当前工厂已存在同名类型",409);}
+        if(jdbc.update("UPDATE "+k.table+" SET "+k.nameColumn()+"=?,version=version+1,update_by=?,update_time=NOW()"+(k==Kind.MATERIAL?",material_category=?":"")+" WHERE "+k.pk+"=? AND factory_id=? AND version=?",values.toArray())!=1)throw new ServiceException("类型资料已变化，请重新加载",409);
         return read(k,id,factory);
     }
     @Transactional(rollbackFor=Exception.class)
@@ -95,14 +92,10 @@ public class TypeManagementService {
         var blocked=new ArrayList<String>();
         for(var item:items){var row=lock(k,item.id(),factory);version(row,item.version());if(referenced(k,item.id(),factory,row.get("name").toString()))blocked.add(row.get("name").toString());}
         if(!blocked.isEmpty())throw new ServiceException("以下类型已被引用，本次未删除任何记录："+String.join("、",blocked),409);
-        try{for(var item:items)jdbc.update("DELETE FROM "+k.table+" WHERE "+k.pk+"=? AND factory_id=?",item.id(),factory);}
-        catch(org.springframework.dao.DataIntegrityViolationException e){throw new ServiceException("类型已被引用，本次未删除任何记录",409);}
-    }
-    @Transactional(rollbackFor=Exception.class)
-    public void removeLegacyMetal(Long id){
-        Kind k=allow("metal","remove");Long factory=scope.catalogFactory("metal",id);scope.lockFactories(List.of(factory));var row=lock(k,id,factory);requireUnused(k,id,factory,row.get("name").toString());
-        try{jdbc.update("DELETE FROM metal_type WHERE metal_type_id=? AND factory_id=?",id,factory);}
-        catch(org.springframework.dao.DataIntegrityViolationException e){throw new ServiceException("金属类型已被引用，不能删除",409);}
+        for(var item:items){
+            if(k==Kind.METAL)jdbc.update("DELETE FROM metal_type_quote_rule WHERE metal_type_id=? AND del_flag<>'0'",item.id());
+            jdbc.update("DELETE FROM "+k.table+" WHERE "+k.pk+"=? AND factory_id=?",item.id(),factory);
+        }
     }
     private void requireUnused(Kind k,Long id,Long factory,String name){if(referenced(k,id,factory,name))throw new ServiceException("类型“"+name+"”已被引用，不能改名、变更分类或删除，请另建类型",409);}
     private boolean referenced(Kind k,Long id,Long factory,String name){
@@ -111,7 +104,8 @@ public class TypeManagementService {
             ||jdbc.queryForObject("SELECT COUNT(*) FROM metal_inventory WHERE factory_id=? AND product_type_snapshot=?",Integer.class,factory,name)>0
             ||jdbc.queryForObject("SELECT COUNT(*) FROM metal_saved_quotation WHERE factory_id=? AND JSON_CONTAINS(JSON_EXTRACT(item_snapshot,'$[*].productType'),JSON_QUOTE(?))",Integer.class,factory,name)>0;
         if(k==Kind.MATERIAL)return !jdbc.queryForList("SELECT material_id FROM metal_material WHERE factory_id=? AND material_type=? LIMIT 1 FOR UPDATE",factory,name).isEmpty();
-        for(String table:List.of("metal_product","metal_material","metal_type_quote_rule","metal_process_batch"))if(jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE metal_type_id=?",Integer.class,id)>0)return true;
+        if(jdbc.queryForObject("SELECT COUNT(*) FROM metal_type_quote_rule WHERE metal_type_id=? AND del_flag='0'",Integer.class,id)>0)return true;
+        for(String table:List.of("metal_product","metal_material","metal_process_batch"))if(jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE metal_type_id=?",Integer.class,id)>0)return true;
         return jdbc.queryForObject("SELECT COUNT(*) FROM metal_inventory WHERE metal_type_id_snapshot=?",Integer.class,id)>0||jdbc.queryForObject("SELECT COUNT(*) FROM metal_saved_quotation WHERE JSON_CONTAINS(JSON_EXTRACT(item_snapshot,'$[*].metalTypeId'),JSON_QUOTE(?)) OR JSON_CONTAINS(JSON_EXTRACT(item_snapshot,'$[*].metalTypeId'),CAST(? AS JSON))",Integer.class,id.toString(),id.toString())>0;
     }
 }

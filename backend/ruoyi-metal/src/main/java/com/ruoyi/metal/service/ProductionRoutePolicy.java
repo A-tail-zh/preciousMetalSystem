@@ -20,12 +20,12 @@ final class ProductionRoutePolicy {
    if(!Set.of("WEIGHT","PIECE").contains(text(s,"measurementMode")))fail(s,i,"请选择计重或计件");
    if(last&&!semantic.equals("NORMAL"))fail(s,i,"不能作为最后一道工序，请在后面配置产出成品的普通工序");
    if(semantic.equals("ACID_WASH")){
-    if(melted)fail(s,i,"酸洗不能位于融定之后");
+    if(melted)fail(s,i,"酸洗不能位于熔锭之后");
     if(!category.equals("RAW")||!text(s,"outputForm").equals("METAL"))fail(s,i,"酸洗必须产出原材料，形态为金属料");
    }
-   if(semantic.equals("SMELTING")){if(melted)fail(s,i,"同一路线不能重复融定");melted=true;}
+   if(semantic.equals("SMELTING")){if(melted)fail(s,i,"同一路线不能重复熔锭");melted=true;}
    if(last){if(!category.equals("PRODUCT"))fail(s,i,"最后一道工序必须产出成品");}
-   else if(special){String expected=melted?"SEMI":"RAW";if(!category.equals(expected))fail(s,i,melted?"融定及之后的中间工序必须产出半成品":"融定前的中间工序必须产出原材料");}
+   else if(special){String expected=melted?"SEMI":"RAW";if(!category.equals(expected))fail(s,i,melted?"熔锭及之后的中间工序必须产出半成品":"熔锭前的中间工序必须产出原材料");}
    else {
     if(!Set.of("RAW","SEMI").contains(category))fail(s,i,"普通中间工序只能产出原材料或半成品");
     if(semi&&category.equals("RAW"))fail(s,i,"已经形成半成品，后续工序不能退回原材料");

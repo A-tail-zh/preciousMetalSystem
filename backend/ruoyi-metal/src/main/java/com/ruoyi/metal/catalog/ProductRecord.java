@@ -19,11 +19,18 @@ public class ProductRecord extends FactoryCatalogRecord {
     private String name;
     private String category;
     @Positive
+    private Long lineId;
+    private List<String> lineNames;
+    public Long getLineId() { return lineId; }
+    public void setLineId(Long value) { lineId = value; }
+    public List<String> getLineNames() { return lineNames; }
+    public void setLineNames(List<String> value) { lineNames = value; }
+    @Positive
     @JsonFormat(shape=JsonFormat.Shape.STRING)
     private Long metalTypeId;
     private String metalTypeName;
     private String productType;
-    @Min(1) @Max(2)
+    @Min(2) @Max(2)
     private Integer calculationVersion;
     public Integer getCalculationVersion(){return calculationVersion;}
     public void setCalculationVersion(Integer v){calculationVersion=v;}

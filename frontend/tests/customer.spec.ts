@@ -8,7 +8,7 @@ async function setup(page:Page,permissions=['*:*:*'],admin=true){
  await page.route('**/dev-api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname.replace('/dev-api','')
   let out:any={code:200,data:[],rows:[],total:0}
-  if(path==='/getInfo')out={code:200,user:{userId:admin?1:2,userName:admin?'admin':'customer-user'},roles:[admin?'admin':'staff'],permissions}
+  if(path==='/getInfo')out={code:200,user:{userId:admin?1:2,factoryId:admin?undefined:'7',userName:admin?'admin':'customer-user'},roles:[admin?'admin':'staff'],permissions}
   else if(path==='/getRouters')out.data=[{path:'/metal',component:'Layout',children:[{path:'customer',component:'metal/customer/index'}]}]
   else if(path==='/metal/options/factories'||path==='/metal/filter-options/factories')out={code:200,data:[{id:'7',name:'工厂甲'}],rows:[{id:'7',name:'工厂甲'}],hasMore:false}
   else if(path==='/metal/customer/list'){queries.push(Object.fromEntries(url.searchParams));out={code:200,rows:[row],total:1}}
@@ -18,14 +18,22 @@ async function setup(page:Page,permissions=['*:*:*'],admin=true){
   await route.fulfill({json:out})
  })
  await page.goto('/metal/customer');await expect(page.locator('.customer-page .el-table')).toBeVisible()
+ if(admin){
+  const factory=page.getByRole('search').getByRole('combobox',{name:'所属工厂',exact:true})
+  await factory.press('ArrowDown');await page.getByRole('option',{name:'工厂甲',exact:true}).click()
+ }
  return {posts,queries,deletes,fail:()=>fail=true,holdSave:()=>holdSave=true,holdEdit:()=>holdEdit=true,releaseSave:()=>releaseSave(),releaseEdit:()=>releaseEdit()}
 }
 const dialog=(page:Page)=>page.getByRole('dialog')
 async function fill(page:Page){for(const[label,value]of [['客户名称',' 客户乙 '],['客户公司名称',' 客户乙公司 '],['客户地址','客户乙地址'],['联络人名称','李四'],['联络人电话','13900139000']])await dialog(page).getByLabel(label,{exact:true}).fill(value)}
-async function chooseFactory(page:Page){await dialog(page).getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'工厂甲',exact:true}).click()}
+async function chooseFactory(page:Page){
+ const factory=dialog(page).getByRole('combobox',{name:'所属工厂',exact:true})
+ await factory.press('ArrowDown')
+ await page.locator(`[id="${await factory.getAttribute('aria-controls')}"]`).getByRole('option',{name:'工厂甲',exact:true}).click()
+}
 
 test('required fields and mobile validation prevent submission',async({page})=>{
- const state=await setup(page);await page.getByRole('button',{name:'添加',exact:true}).click();await dialog(page).getByRole('button',{name:'保存',exact:true}).click();await expect(dialog(page)).toContainText('请输入客户名称');await expect(dialog(page)).toContainText('请选择所属工厂');expect(state.posts).toHaveLength(0)
+ const state=await setup(page);await page.getByRole('button',{name:'添加',exact:true}).click();await dialog(page).getByRole('button',{name:'保存',exact:true}).click();await expect(dialog(page)).toContainText('请输入客户名称');await expect(dialog(page).locator('.el-form-item').filter({has:page.getByRole('combobox',{name:'所属工厂'})})).toContainText('工厂甲');expect(state.posts).toHaveLength(0)
  await chooseFactory(page);await fill(page);await dialog(page).getByLabel('联络人电话',{exact:true}).fill('02812345678');await dialog(page).getByRole('button',{name:'保存',exact:true}).click();await expect(dialog(page)).toContainText('联络人电话须为11位大陆手机号');expect(state.posts).toHaveLength(0)
 })
 test('admin selects factory and saves trimmed fields with optional department',async({page})=>{
@@ -44,7 +52,7 @@ test('read-only role has no mutation buttons',async({page})=>{
  await setup(page,['metal:customer:list','metal:customer:query'],false);for(const name of ['添加','编辑','删除'])await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0)
 })
 test('filters are forwarded and reset',async({page})=>{
- const state=await setup(page);await page.getByRole('textbox',{name:'客户公司名称',exact:true}).fill('公司过滤');await page.getByRole('textbox',{name:'联络人电话',exact:true}).fill('138');await page.getByRole('button',{name:'查询',exact:true}).click();await expect.poll(()=>state.queries.at(-1)?.companyName).toBe('公司过滤');expect(state.queries.at(-1)?.contactPhone).toBe('138');await page.getByRole('button',{name:'重置',exact:true}).click();await expect.poll(()=>state.queries.at(-1)?.companyName).toBeUndefined()
+ const state=await setup(page);await page.getByRole('textbox',{name:'客户公司名称',exact:true}).fill('公司过滤');await page.getByRole('textbox',{name:'联络人电话',exact:true}).fill('138');await page.getByRole('button',{name:'查询',exact:true}).click();await expect.poll(()=>state.queries.at(-1)?.companyName).toBe('公司过滤');expect(state.queries.at(-1)?.contactPhone).toBe('138');await page.getByRole('button',{name:'重置',exact:true}).click();await expect(page.getByRole('textbox',{name:'客户公司名称',exact:true})).toHaveValue('');await expect(page.getByRole('button',{name:'查询',exact:true})).toBeDisabled();await page.getByRole('search').getByRole('combobox',{name:'所属工厂',exact:true}).press('ArrowDown');await page.getByRole('option',{name:'工厂甲',exact:true}).click();await expect.poll(()=>state.queries.at(-1)?.companyName).toBeUndefined()
 })
 test('delete requires confirmation and calls once',async({page})=>{
  const state=await setup(page);await page.getByRole('row').filter({hasText:'客户甲公司'}).getByRole('button',{name:'删除',exact:true}).click();expect(state.deletes).toHaveLength(0);await page.getByRole('button',{name:'确定',exact:true}).click();await expect.poll(()=>state.deletes.length).toBe(1);expect(state.deletes[0]).toBe('/metal/customer/9')

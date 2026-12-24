@@ -1,12 +1,14 @@
 package com.ruoyi.metal.service;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.util.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.math.*;
 import java.sql.*;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+
 
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -398,19 +400,11 @@ public class WarehouseService {
     }
 
     private String fingerprint(Object request) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(request.toString().getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        return DigestUtils.sha256Hex(request.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private void uuid(String value) {
-        try {
-            if (!UUID.fromString(value).toString().equalsIgnoreCase(value)) throw fail("无效UUID");
-        } catch (IllegalArgumentException e) {
-            throw fail("请求标识必须为UUID");
-        }
+        if(value==null||!value.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))throw fail("请求标识必须为UUID");
     }
 
     private String duplicate(String table, String pk, String requestId, String hash) {
@@ -1147,14 +1141,14 @@ public class WarehouseService {
 
     static void validateDownstreamOutput(JdbcTemplate jdbc, Map<String, Object> batch, long output) {
         if(MeasurementPolicy.configurable(jdbc,batch)){
-            if("POST_PROCESS".equals(batch.get("process_role"))&&WeightStageProgressService.semiInput(jdbc,number(batch.get("batch_id"))).signum()<=0)throw fail("后加工须实际领用已核对融定资格的半成品");
+            if("POST_PROCESS".equals(batch.get("process_role"))&&WeightStageProgressService.semiInput(jdbc,number(batch.get("batch_id"))).signum()<=0)throw fail("后加工须实际领用已核对熔锭资格的半成品");
             if(SemiMeasurementRules.weight(batch)||WeightStageProgressService.hasWeightInput(jdbc,batch))return;
             validateDownstreamQuantity(Math.max(2,number(batch.get("sequence_no"))),SemiFlowService.netIssued(jdbc,batch),output);
             return;
         }
         if(ProcessingPolicy.v2(batch)){
             if(!"POST_PROCESS".equals(batch.get("process_role")))return;
-            if(WeightStageProgressService.semiInput(jdbc,number(batch.get("batch_id"))).signum()<=0)throw fail("后加工须实际领用已核对融定资格的半成品");
+            if(WeightStageProgressService.semiInput(jdbc,number(batch.get("batch_id"))).signum()<=0)throw fail("后加工须实际领用已核对熔锭资格的半成品");
             if(MeasurementPolicy.current(jdbc,batch)){
                 validateDownstreamQuantity(Math.max(2,number(batch.get("sequence_no"))),eligibleSemiQuantity(jdbc,batch),output);
                 return;
@@ -1317,22 +1311,22 @@ public class WarehouseService {
         if (number(totals.get("output_qty")) != completed.longValue())
             throw fail("半成品或成品产出数量合计必须等于实际完成数量");
         var s = step(number(batch.get("item_id")), number(batch.get("process_id")));
-        s=new LinkedHashMap<>(s);s.put("theoretical_loss","PERCENT".equals(s.get("loss_unit"))?BusinessDecimal.round(decimal(s.get("theoretical_loss"))):decimal(s.get("theoretical_loss")));
+        s=new LinkedHashMap<>(s);if(!"PERCENT".equals(s.get("loss_unit")))throw fail("工序损耗单位必须为百分比");s.put("theoretical_loss",BusinessDecimal.round(decimal(s.get("theoretical_loss"))));
         Map<String, Object> rule = null;
         BigDecimal tolerance = BigDecimal.ZERO;
-        boolean percentage="PERCENT".equals(s.get("loss_unit"));
+
         var outputWeight=one("SELECT COALESCE(SUM(COALESCE(l.processor_net_weight,l.net_weight)),0) weight FROM metal_warehouse_order o JOIN metal_warehouse_order_line l ON l.order_id=o.order_id WHERE o.batch_id=? AND o.status='POSTED' AND o.type IN ('SEMI_IN','FINISHED_IN','RAW_PROCESS_IN')"+segment,batchId);
         BigDecimal output=decimal(outputWeight.get("weight")),returns=decimal(totals.get("returned")).subtract(output);
         String lossBasis=Objects.toString(batch.get("loss_rate_basis"),"NET_INPUT");
         BigDecimal denominator=LossCalculator.denominator(lossBasis,decimal(totals.get("issued")),returns);
         boolean allReturned=returnsOnly&&output.signum()==0&&decimal(totals.get("issued")).compareTo(returns)==0;
-        LossCalculator.PercentageResult rate=!percentage?null:allReturned?new LossCalculator.PercentageResult(BigDecimal.ZERO,"OUTBOUND_TOTAL".equals(lossBasis)?BigDecimal.ZERO:null,decimal(s.get("theoretical_loss")),false):LossCalculator.percentage(decimal(totals.get("issued")),returns,output,decimal(s.get("theoretical_loss")),lossBasis);
-        var calculation = percentage?new LossCalculator.Result(rate.loss(),(byWeight||returnsOnly)?BigDecimal.ZERO:rate.loss().divide(BigDecimal.valueOf(completed),2,java.math.RoundingMode.HALF_UP),rate.threshold(),rate.abnormal()):(byWeight||returnsOnly) ? new LossCalculator.Result(decimal(totals.get("issued")).subtract(decimal(totals.get("returned"))),BigDecimal.ZERO,decimal(s.get("theoretical_loss")),false) : LossCalculator.calculate(decimal(totals.get("issued")), decimal(totals.get("returned")), completed, decimal(s.get("theoretical_loss")), tolerance);
+        LossCalculator.PercentageResult rate=allReturned?new LossCalculator.PercentageResult(BigDecimal.ZERO,"OUTBOUND_TOTAL".equals(lossBasis)?BigDecimal.ZERO:null,decimal(s.get("theoretical_loss")),false):LossCalculator.percentage(decimal(totals.get("issued")),returns,output,decimal(s.get("theoretical_loss")),lossBasis);
+        var calculation = new LossCalculator.Result(rate.loss(),(byWeight||returnsOnly)?BigDecimal.ZERO:rate.loss().divide(BigDecimal.valueOf(completed),2,java.math.RoundingMode.HALF_UP),rate.threshold(),rate.abnormal());
         var materials = flow==null?rows("SELECT l.code,l.name,SUM(COALESCE(l.processor_net_weight,l.net_weight)) weight FROM metal_warehouse_order o JOIN metal_warehouse_order_line l ON l.order_id=o.order_id WHERE o.batch_id=? AND o.status='POSTED' AND o.type='PRODUCTION_OUT' GROUP BY l.category,l.reference_id,l.code,l.name ORDER BY l.category,l.reference_id", batchId):rows("SELECT l.code,l.name,SUM(a.allocated_weight) weight FROM metal_handover_allocation a JOIN metal_warehouse_order_line l ON l.line_id=a.source_line_id WHERE a.flow_id=? AND a.voided=FALSE AND a.allocated_weight>0 GROUP BY l.category,l.reference_id,l.code,l.name ORDER BY l.category,l.reference_id",flow);
         for(var material:materials)BusinessDecimal.requireCompatibleBalance(decimal(material.get("weight")),"批次#"+batchId+"领料类别资料("+material.get("code")+")");
         var allocated = LossCalculator.allocate(calculation.loss(), materials.stream().map(r -> decimal(r.get("weight"))).toList());
         long report = insert("INSERT INTO metal_work_report(batch_id,factory_id,item_id,process_id,completed_quantity,issued_weight,returned_weight,loss_weight,average_loss,theoretical_loss,tolerance,threshold_value,rule_id,rule_version,status,handover_flow_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", batchId, batch.get("factory_id"), batch.get("item_id"), batch.get("process_id"), completed, totals.get("issued"), totals.get("returned"), calculation.loss(), calculation.average(), s.get("theoretical_loss"), tolerance, calculation.threshold(), rule == null ? null : rule.get("rule_id"), rule == null ? null : rule.get("version"), calculation.abnormal() ? "ABNORMAL" : "NORMAL",flow);
-        jdbc.update("UPDATE metal_work_report SET numeric_policy_version=2,loss_unit=?,net_input_weight=?,loss_rate_percent=? WHERE report_id=?",percentage?"PERCENT":"G_PER_PIECE",percentage?decimal(totals.get("issued")).subtract(returns):null,rate==null?null:rate.rate(),report);
+        jdbc.update("UPDATE metal_work_report SET numeric_policy_version=2,loss_unit=?,net_input_weight=?,loss_rate_percent=? WHERE report_id=?","PERCENT",decimal(totals.get("issued")).subtract(returns),rate.rate(),report);
         jdbc.update("UPDATE metal_work_report SET loss_rate_basis=?,loss_rate_denominator_weight=? WHERE report_id=?",lossBasis,denominator,report);
         if(WarehouseFlowRules.POLICY.equals(batch.get("completion_policy"))){
             var received=one("SELECT COALESCE(SUM(l.net_weight),0) weight FROM metal_warehouse_order o JOIN metal_warehouse_order_line l ON l.order_id=o.order_id WHERE o.batch_id=? AND o.status='POSTED' AND o.type IN ('SEMI_IN','FINISHED_IN','RAW_PROCESS_IN','RAW_RETURN','SEMI_RETURN','PROCESS_RAW_RETURN')"+segment,batchId);
@@ -1346,7 +1340,7 @@ public class WarehouseService {
         if (calculation.abnormal()) {
             var product = JSON.parseObject(str(s.get("product_snapshot")));
             long warning = insert("INSERT INTO metal_warning_record(report_id,factory_id,process_name,product_category,specification,order_no,threshold_value,theoretical_loss,average_loss) VALUES(?,?,?,?,?,?,?,?,?)", report, batch.get("factory_id"), s.get("process_name"), Objects.toString(product.get("category"),Objects.toString(product.get("materialType"),"原料加工")), product.get("specification"), one("SELECT order_no FROM metal_work_order WHERE work_order_id=?", batch.get("work_order_id")).get("order_no"), calculation.threshold(), s.get("theoretical_loss"), calculation.average());
-            jdbc.update("UPDATE metal_warning_record SET loss_unit=?,loss_rate_percent=? WHERE warning_id=?",percentage?"PERCENT":"G_PER_PIECE",rate==null?null:rate.rate(),warning);
+            jdbc.update("UPDATE metal_warning_record SET loss_unit=?,loss_rate_percent=? WHERE warning_id=?","PERCENT",rate.rate(),warning);
             jdbc.update("UPDATE metal_warning_record SET loss_rate_basis=?,loss_rate_denominator_weight=? WHERE warning_id=?",lossBasis,denominator,warning);
             history(warning, "GENERATED", rule == null ? "按工单工序理论损耗快照判定" : "按配置规则生成");
         }

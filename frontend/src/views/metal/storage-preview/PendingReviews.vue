@@ -14,6 +14,7 @@ import FactoryToolbar from '../storage-live/FactoryToolbar.vue'
 import ReviewDialog from '../storage-live/ReviewDialog.vue'
 import {computed,ref,watch,onMounted,onBeforeUnmount} from 'vue';import {useRouter} from 'vue-router';import request from '@/utils/request'
 import {useStorage,useOperation,message,type Row} from '../storage-live/client';import OperationStatus from '../storage-live/OperationStatus.vue'
+const props=defineProps<{initiallyOpen?:boolean}>()
 const reviewDialog=ref<InstanceType<typeof ReviewDialog>>();const {state,user,can,context}=useStorage(),router=useRouter(),visible=ref(false),count=ref(0),rows=ref<Row[]>([]),total=ref(0),page=ref(1),scope=ref('mine'),loading=ref(false),error=ref(''),assignOpen=ref(false),target=ref<Row>(),reviewerId=ref(''),reason=ref('')
 let epoch=0,timer:ReturnType<typeof setInterval>|undefined,disposed=false
 let assignEpoch=0
@@ -29,7 +30,7 @@ function closeAssign(done?:()=>void){if(operation.busy.value||operation.pending.
 function assign(){if(!assignLoading.value&&!assignError.value&&target.value&&eligibleReviewers.value.some(p=>String(p.id)===String(reviewerId.value)))void operation.send(`/metal/storage-review-tasks/${target.value.id}/reassign`,{factoryId:state.factoryId,version:target.value.version,reviewRound:target.value.reviewRound,reviewerId:reviewerId.value,reason:reason.value.trim()})}
 function refresh(){if(document.visibilityState==='visible'&&!operation.busy.value&&!operation.pending.value)void load()}
 watch(()=>[state.factoryId,user.sessionEpoch,user.permissions.join('|')],()=>{epoch++;rows.value=[];count.value=0;assignOpen.value=false;refresh()})
-onMounted(()=>{refresh();timer=setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);window.addEventListener('storage-documents-changed',refresh)})
+onMounted(()=>{if(props.initiallyOpen)open();else refresh();timer=setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);window.addEventListener('storage-documents-changed',refresh)})
 onBeforeUnmount(()=>{disposed=true;epoch++;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('storage-documents-changed',refresh)})
 </script>
 <style scoped>.pending-review-trigger{white-space:nowrap}.review-message{display:flex;align-items:center;gap:10px;margin:12px 0;padding:14px;border:1px solid #e2e8f0;border-radius:6px}.review-message>button{border:0;background:transparent;display:flex;flex:1;min-width:0;flex-direction:column;gap:8px;text-align:left;cursor:pointer;overflow-wrap:anywhere}.review-message span{color:#909399;font-size:13px}</style>

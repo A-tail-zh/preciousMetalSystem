@@ -132,7 +132,7 @@ class FactoryServiceTest {
         var guarded=new FactoryService(mapper,scope,jdbc);assertEquals("8",guarded.create(form(List.of()),"admin"));
         var order=inOrder(jdbc);order.verify(jdbc).update(startsWith("INSERT INTO metal_volume_rule"),eq("admin"));order.verify(jdbc).update(startsWith("INSERT INTO metal_factory_volume_rule"),eq(8L),eq("admin"));
         order.verify(jdbc).update(startsWith("INSERT INTO metal_process_type"),eq(8L),eq("酸洗"),eq("ACID_WASH"),eq("admin"),eq("admin"));
-        order.verify(jdbc).update(startsWith("INSERT INTO metal_process_type"),eq(8L),eq("融定"),eq("SMELTING"),eq("admin"),eq("admin"));
+        order.verify(jdbc).update(startsWith("INSERT INTO metal_process_type"),eq(8L),eq("熔锭"),eq("SMELTING"),eq("admin"),eq("admin"));
         when(jdbc.update(startsWith("INSERT INTO metal_process_type"),any(Object[].class))).thenReturn(0);
         assertEquals(503,assertThrows(ServiceException.class,()->guarded.create(form(List.of()),"admin")).getCode());
         when(jdbc.update(startsWith("INSERT INTO metal_factory_volume_rule"),any(Object[].class))).thenReturn(0);

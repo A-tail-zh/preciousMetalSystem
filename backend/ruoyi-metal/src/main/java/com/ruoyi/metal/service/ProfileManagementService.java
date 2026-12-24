@@ -13,7 +13,7 @@ import jakarta.validation.constraints.*;import com.ruoyi.common.utils.SecurityUt
   String phone=input.phonenumber()==null?"":input.phonenumber().strip();boolean admin=SecurityUtils.isAdmin(id);
   if((!admin||!phone.isEmpty())&&!phone.matches("1[3-9][0-9]{9}"))throw new ServiceException("请输入大陆11位手机号");
   boolean changed=!Objects.equals(Objects.toString(old.get("phonenumber"),""),phone);String name=admin?"admin":phone;
-  try{if(jdbc.update("UPDATE sys_user SET nick_name=?,phonenumber=?,user_name=?,email=?,sex=?,version=version+1,update_by=?,update_time=NOW() WHERE user_id=? AND version=?",input.nickName().strip(),phone,name,input.email(),input.sex(),SecurityUtils.getUsername(),id,input.version())!=1)throw new ServiceException("人员资料已修改，请刷新后重试");}catch(DuplicateKeyException e){throw new ServiceException("手机号或登录账号已被使用");}
+  if(jdbc.update("UPDATE sys_user SET nick_name=?,phonenumber=?,user_name=?,email=?,sex=?,version=version+1,update_by=?,update_time=NOW() WHERE user_id=? AND version=?",input.nickName().strip(),phone,name,input.email(),input.sex(),SecurityUtils.getUsername(),id,input.version())!=1)throw new ServiceException("人员资料已修改，请刷新后重试");
   if(changed&&!admin)scope.invalidate(List.of(id));return changed&&!admin;
  }
  @Transactional(rollbackFor=Exception.class) public void password(Password input){

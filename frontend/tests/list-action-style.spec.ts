@@ -5,8 +5,9 @@ async function factory(page:Page,permissions=['*:*:*']){
  await page.route('**/dev-api/**',async route=>{
   const path=new URL(route.request().url()).pathname.replace('/dev-api','')
   let response:any={code:200,data:[],rows:[],total:0}
-  if(path==='/getInfo')response={code:200,user:{userId:permissions.includes('*:*:*')?1:2,userName:'fixture',nickName:'测试人员'},roles:['factory'],permissions}
+  if(path==='/getInfo')response={code:200,user:{userId:permissions.includes('*:*:*')?1:2,userName:'fixture',nickName:'测试人员',factoryId:'10'},roles:['factory'],permissions}
   else if(path==='/getRouters')response.data=[{path:'/metal',component:'Layout',children:[{path:'factory',component:'metal/factory/index',name:'Factory'}]}]
+  else if(path==='/metal/options/factories')response.data=[{id:'10',name:'按钮测试工厂'}]
   else if(path==='/metal/factory/list')response={code:200,rows:[{factoryId:'10',factoryName:'按钮测试工厂',area:'1.00',address:'测试地址',version:0}],total:1}
   await route.fulfill({json:response})
  })
@@ -82,7 +83,7 @@ for(const width of [1920,1440,768,390])test(`各业务列表按钮范围与配�
   else if(path==='/metal/options/factories')response.data=[{id:'10',name:'测试工厂'}]
   else if(path==='/metal/volume-rule')response.data={piValue:'3.14',curvedBottomFactor:'1.03',version:0}
   else if(path==='/metal/quotation/rules')response.data={metals:[],volumeRule:{piValue:'3.14',curvedBottomFactor:'1.03',version:0}}
-  else if(path==='/metal/quote-rule/list')response.data=[{metalTypeId:'10',metalTypeName:'铱',density:'22.65',powderPrice:'1.00',nonPowderPrice:'2.00',shortagePrice:'3.00',lossPrice:'4.00',version:0}]
+  else if(path==='/metal/quote-rule/list')response.data=[{metalTypeId:'10',metalTypeName:'铱',density:'22.65',materialPrice:'1.00',materialFeeUnit:'WEIGHT',shortageFeeUnit:'WEIGHT',shortagePrice:'3.00',metalPrice:'4.00',version:0}]
   else if(path.endsWith('/list'))response={code:200,rows:[{id:'10',factoryId:'10',factoryName:'测试工厂',name:'测试资料',code:'TEST-10',userId:'10',roleId:'10',nickName:'测试人员',roleName:'测试角色',customerName:'测试客户',customerId:'10',status:'0',version:0,area:'1.00',address:'测试地址',measurementMode:'WEIGHT',referenceQuantity:33,netWeight:'100.00',quantity:0,canDelete:true}],total:1}
   else if(path==='/metal/quotation/orders')response={code:200,rows:[{id:'10',quoteNo:'QT-TEST',factoryName:'测试工厂',categories:'铱杆',totalPrice:'100.00'}],total:1}
   await route.fulfill({json:response})
@@ -94,7 +95,7 @@ for(const width of [1920,1440,768,390])test(`各业务列表按钮范围与配�
   await expect(buttons.first(),`${path} 应有列表按钮`).toBeVisible()
   const colors=await buttons.evaluateAll(nodes=>nodes.map(node=>({classes:node.className,text:node.textContent?.trim(),color:getComputedStyle(node).backgroundColor})))
   for(const button of colors){
-   const expected=(['添加','新增','维护工序类型','增加报价'].includes(button.text??'')||(path==='quotation'&&button.text==='下载'))?'rgb(103, 194, 58)':['编辑','修改','库存调整'].includes(button.text??'')?'rgb(238, 155, 88)':button.text==='删除'?'rgb(245, 108, 108)':['重置','返回'].includes(button.text??'')?'rgb(255, 255, 255)':'rgb(64, 158, 255)'
+   const expected=(['添加','新增','增加报价'].includes(button.text??'')||(path==='quotation'&&button.text==='下载'))?'rgb(103, 194, 58)':['编辑','修改','库存调整'].includes(button.text??'')?'rgb(238, 155, 88)':button.text==='删除'?'rgb(245, 108, 108)':['重置','返回'].includes(button.text??'')?'rgb(255, 255, 255)':'rgb(64, 158, 255)'
    expect(button.color,`${path}: ${button.classes}`).toBe(expected)
   }
   for(const button of await page.locator('main .el-table .el-button').all())await expect(button).toHaveClass(/list-action/)
