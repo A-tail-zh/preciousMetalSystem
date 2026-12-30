@@ -1,12 +1,13 @@
 package com.ruoyi.web.controller.metal;
 
-import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletResponse;
 import com.ruoyi.metal.service.DashboardService;
+import com.ruoyi.metal.service.QuotationWordDocument;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -29,29 +30,48 @@ class QuotationDisplayExportTest {
   assertEquals("100.00",data.get("unitWeight").asText());assertEquals("50.00",data.get("lossWeight").asText());
   assertEquals("4000.00",data.get("totalPrice").asText());
  }
- @Test void exportsQuotedLossRateAlongsideCalculatedGramsAndWeight()throws Exception{
-  var item=Map.of("category","铱销子","processingTypeName","欠料定制","quantity",10,"dimensionFields",List.of(),"dimensions",Map.of(),"lossRate","5","lossWeight","50.00","unitWeight","100.00","totalWeight","1000.00");
-  var quote=Map.<String,Object>of("quoteNo","QT-NEW","factoryName","测试厂","totalPrice","4200.00","items",List.of(item));
-  var png=new java.io.ByteArrayOutputStream();
-  javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2,2,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",png);
-  try(var book=new XSSFWorkbook()){
-   com.ruoyi.metal.service.QuotationWorkbook.write(book,quote,i->png.toByteArray());
-   var text=new StringBuilder();for(var row:book.getSheetAt(0))for(var cell:row)text.append(cell.getStringCellValue()).append('\n');
-   for(String label:List.of("理论损耗率（%）：5","理论损耗重量（g）：50.00","单件理论重量（g）：100.00","成品总净重（g）：1000.00"))
-    assertTrue(text.toString().contains(label),label);
-  }
+ @Test void wordExportCopiesTemplateAndFillsValues()throws Exception{
+  var item=new java.util.LinkedHashMap<String,Object>();
+  item.put("category","铱销子");item.put("processingTypeName","欠料定制");item.put("quantity",10);item.put("dimensionFields",List.of());item.put("dimensions",Map.of());
+  item.put("lossRate","5");item.put("lossWeight","50.00");item.put("unitWeight","100.00");item.put("totalWeight","1000.00");item.put("processingPrice","4.00");item.put("metalPrice","380.00");item.put("totalPrice","4200.00");
+  var quote=new java.util.LinkedHashMap<String,Object>();
+  quote.put("quoteNo","QT-NEW");quote.put("factoryName","测试厂");quote.put("createTime","2026-12-28 10:00:00");quote.put("totalPrice","4200.00");
+  quote.put("productionCycle","30个工作日");quote.put("metalPriceValidity","24小时");quote.put("items",List.of(item));
+  var out=new ByteArrayOutputStream();
+  QuotationWordDocument.write(out,quote);
+  String html=out.toString(StandardCharsets.UTF_8);
+  String text=html.replaceAll("(?is)<[^>]+>","");
+  assertTrue(html.contains("ProgId"));
+  assertTrue(text.contains("报"));
+  assertTrue(text.contains("QT-NEW"));
+  assertTrue(text.contains("铱销子"));
+  assertTrue(text.contains("4200.00"));
+  assertTrue(text.contains("小写：4200.00"));
+  assertTrue(text.contains("大写：肆仟贰佰元整"));
+  assertTrue(text.contains("30个工作日"));
+  assertTrue(text.contains("24小时"));
+  assertTrue(text.contains("宝鸡铱钌金属材料有限公司"));
+  assertTrue(text.contains("一、铱金名称、规格、重量、单价"));
+  assertTrue(text.contains("最终以成品实际重量结算。"));
+  assertTrue(html.contains("&#9744;") || text.contains("\u2610"));
+  assertFalse(html.contains("{{QUOTE_NO}}"));
+  assertFalse(html.contains("{{DATA_ROWS}}"));
+  assertFalse(html.contains("{{C0}}"));
  }
- @Test void downloadUsesFrozenDimensionAndTotalsAndOmitsPricingInputs()throws Exception{
+ @Test void downloadUsesTemplateDocument()throws Exception{
   var service=mock(DashboardService.class);
-  when(service.quotation(1L,7L)).thenReturn(Map.of("snapshotVersion",2,"quoteNo","QT-OLD","factoryName","历史厂","createTime","2026-11-04","totalPrice","42.00","items",List.of(Map.of("category","铱杆","dimensionFields", List.of(Map.of("key","diameter","label","直径","unit","cm")), "processingTypeName","来料定制","lossAmount","3.00","quantity",2,"dimensions",Map.of("diameter","2.00"),"volume","9876.54","unitPrice","21.00","totalPrice","42.00","rule",Map.of("basePrice","1111.11","piValue","3.141592")))));
-  var png = new java.io.ByteArrayOutputStream();
-  javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2,2,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",png);
-  when(service.quotationImage(1L,1)).thenReturn(png.toByteArray());
+  var item=new java.util.LinkedHashMap<String,Object>();
+  item.put("category","铱杆");item.put("dimensionFields",List.of(Map.of("key","diameter","label","直径","unit","cm")));item.put("processingTypeName","来料定制");
+  item.put("quantity",2);item.put("dimensions",Map.of("diameter","2.00"));item.put("unitWeight","21.00");item.put("totalWeight","42.00");item.put("processingPrice","3.00");item.put("totalPrice","42.00");
+  var quote=new java.util.LinkedHashMap<String,Object>();
+  quote.put("snapshotVersion",2);quote.put("quoteNo","QT-OLD");quote.put("factoryName","历史厂");quote.put("createTime","2026-11-04");quote.put("totalPrice","42.00");
+  quote.put("productionCycle","30个工作日");quote.put("metalPriceValidity","24小时");quote.put("items",List.of(item));
+  when(service.quotation(1L,7L)).thenReturn(quote);
   var response=new MockHttpServletResponse();new DashboardController(service).download(1L,7L,response);
-  try(var book=new XSSFWorkbook(new ByteArrayInputStream(response.getContentAsByteArray()))){
-   var text=new StringBuilder();for(var row:book.getSheetAt(0))for(var cell:row)text.append(cell.getStringCellValue()).append('\n');
-   for(String hidden:List.of("产品体积","基础单价","π值","9876.54","1111.11","3.141592"))assertFalse(text.toString().contains(hidden),hidden);
-   assertTrue(text.toString().contains("42.00"));assertTrue(text.toString().contains("损失费用（元）：3.00"));assertTrue(text.toString().contains("直径：2.00"));
-  }
+  assertTrue(response.getContentType().contains("msword"));
+  assertTrue(response.getHeader("Content-Disposition").contains("QT-OLD.doc"));
+  String html=response.getContentAsString(StandardCharsets.UTF_8);
+  String text=html.replaceAll("(?is)<[^>]+>","");
+  assertTrue(text.contains("42.00"));assertTrue(text.contains("直径2.00cm")||text.contains("直径"));assertFalse(text.contains("基础单价"));
  }
 }

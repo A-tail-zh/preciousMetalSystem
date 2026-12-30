@@ -7,7 +7,6 @@ import com.ruoyi.common.constant.HttpStatus;
 import com.ruoyi.common.exception.ServiceException;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletResponse;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import com.ruoyi.common.annotation.Log;
@@ -16,6 +15,7 @@ import com.ruoyi.common.core.controller.BaseController;
 import com.ruoyi.common.core.domain.AjaxResult;
 import com.ruoyi.metal.catalog.QuotationSaveRequest;
 import com.ruoyi.metal.service.DashboardService;
+import com.ruoyi.metal.service.QuotationWordDocument;
 /**
  * 首页概览与报价单 HTTP 接口，负责请求映射、参数校验和接口权限声明，业务处理交给对应服务。
  */
@@ -97,10 +97,9 @@ public class DashboardController extends BaseController {
  @Log(title="下载报价单",businessType=BusinessType.EXPORT,isSaveResponseData=false)
  public void download(@PathVariable Long id,@RequestParam(required=false) Long factoryId,HttpServletResponse response)throws Exception {
   var quote=service.quotation(id,factoryId);
-  try(var book=new XSSFWorkbook()){
-   com.ruoyi.metal.service.QuotationWorkbook.write(book,quote,index->service.quotationImage(id,index));
-   response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");response.setHeader("Content-Disposition","attachment; filename="+quote.get("quoteNo")+".xlsx");book.write(response.getOutputStream());
-  }
+  response.setContentType("application/msword");
+  response.setHeader("Content-Disposition","attachment; filename="+quote.get("quoteNo")+".doc");
+  QuotationWordDocument.write(response.getOutputStream(),quote);
  }
  @GetMapping(value="/quotation/orders/{id}/items/{index}/image",produces="image/png")
  @PreAuthorize("@ss.hasPermi('metal:quotation:list')")

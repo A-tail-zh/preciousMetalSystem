@@ -73,8 +73,8 @@ public class StorageLedgerService {
         jdbc.update("INSERT INTO metal_storage_debt_settlement(event_id,factory_id,debt_id,weight,quantity,reason) VALUES(?,?,?,?,?,?)",event,factory,id(debt.get("id")),reduction,piece?quantity:0,reason);
     }
     static void requireCustomerArrivalForm(String type,Object form,Object code){
-        if("CUSTOMER_IN".equals(type)&&!Set.of("POWDER","UNTREATED").contains(text(form)))
-            throw fail("来料物料“"+text(code)+"”：客户来料仅允许粉状或未处理料，请重新选择");
+        if("CUSTOMER_IN".equals(type)&&!Set.of("POWDER","UNTREATED","METAL").contains(text(form)))
+            throw fail("来料物料“"+text(code)+"”：客户来料须选择本厂有效物料（粉状、未处理料或金属料）");
     }
     /** Server callers must discard client productionIdentity and populate it through execution validation. */
     public Map<String,Object> normalizeInbound(long factory,String type,Map<String,Object> input){

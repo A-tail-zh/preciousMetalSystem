@@ -13,6 +13,9 @@ export async function fillLiveQuote(page:Page,factory:string,shape:string,dimens
  for(const [label,value] of [['加工类型','来料定制'],['金属类型','铱'],['产品类型',shape]])await chooseQuoteOption(page,item,label,value)
  await item.getByLabel('商品数量',{exact:true}).fill(String(quantity))
  for(const field of productDimensions[shape])await item.getByLabel(field.label+'（'+(field.unit??'cm')+'）',{exact:true}).fill(dimensions[field.key])
- for(const [label,value] of [['来料粉料重量（g）','10'],['来料非粉料重量（g）','5'],['理论损失重量（g）','1']])await item.getByLabel(label,{exact:true}).fill(value)
+ const loss=item.getByLabel('理论损耗率（%）',{exact:true})
+ if(await loss.count())await loss.fill('1')
+ const fee=item.getByLabel(/加工单价/,{exact:true})
+ if(await fee.count())await fee.fill('3.50')
  return item
 }

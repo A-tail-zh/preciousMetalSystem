@@ -7,8 +7,9 @@ async function pick(page:Page,dialog:Locator,label:string,name:string){
 }
 async function setup(page:Page){
  const state={posts:[] as any[],fail:false,weight:'100.00',version:2}
- const row=()=>({id:'1',category:'RAW',code:'RAW-001',name:'铱粉料',materialType:'粉料',specification:'原料规格',customerId:'C',customerCompanyName:'客户公司',organization:'历史公司',warehouseId:'W',warehouseName:'原料仓',factoryId:'F',factoryName:'本厂',netWeight:state.weight,quantity:0,version:state.version,ownershipStatus:'NORMAL',batchNo:''})
- await page.context().addCookies([{name:'Admin-Token',value:'raw-inventory-test',url:'http://127.0.0.1:5180'}])
+ const row=()=>({id:'1',category:'RAW',code:'RAW-001',name:'铱粉料',materialType:'粉料',specification:'原料规格',customerId:'C',customerName:'客户',customerCompanyName:'客户公司',organization:'历史公司',warehouseId:'W',warehouseName:'原料仓',factoryId:'F',factoryName:'本厂',netWeight:state.weight,quantity:0,version:state.version,ownershipStatus:'NORMAL',batchNo:''})
+ const base=String(test.info().project.use.baseURL||'http://127.0.0.1:5197')
+ await page.context().addCookies([{name:'Admin-Token',value:'raw-inventory-test',url:base}])
  await page.route('**/dev-api/**',async r=>{
   const url=new URL(r.request().url()),p=url.pathname.replace('/dev-api','');let out:any={code:200,data:[],rows:[],total:0}
   if(p==='/getInfo')out={code:200,user:{userId:1,userName:'admin'},roles:['admin'],permissions:['*:*:*']}
@@ -30,9 +31,9 @@ async function setup(page:Page){
 for(const width of [1920,1440,768,390])test('raw inventory and detail use weight only '+width,async({page})=>{
  await page.setViewportSize({width,height:1000});await setup(page)
  const headers=await page.locator('.warehouse-table thead th .cell').allTextContents()
- expect(headers.filter(h=>h.trim())).toEqual(['物料编码','物料类型','规格型号','客户公司名称','净重（g）','操作'])
+ expect(headers.filter(h=>h.trim())).toEqual(['物料编码','物料类型','规格型号','客户名称','净重（g）','操作'])
  await page.getByRole('button',{name:'查看详情',exact:true}).click();const dialog=page.getByRole('dialog',{name:'库存管理详情',exact:true})
- await expect(dialog).toContainText('剩余总量：100.00 g');await expect(dialog).toContainText('历史公司');await expect(dialog).toContainText('客户公司')
+ await expect(dialog).toContainText('剩余总量：100.00 g');await expect(dialog).toContainText('历史公司');await expect(dialog).toContainText('客户')
  await expect(dialog).not.toContainText('数量');await expect(dialog).not.toContainText('件');await expect(dialog).toContainText('原料仓')
  await page.screenshot({path:'../.runtime/raw-inventory-20261102/detail-'+width+'.png',fullPage:true,animations:'disabled'})
 })
@@ -49,7 +50,7 @@ test('raw entry selects actual customer and submits its version',async({page})=>
  const s=await setup(page);await page.locator('.toolbar').getByRole('button',{name:'添加',exact:true}).click();const d=page.getByRole('dialog',{name:'添加入库工单',exact:true})
  await pick(page,d,'工厂','本厂');await pick(page,d,'仓库/库房','原料仓');await page.keyboard.press('Escape');await pick(page,d,'经办人','仓管员｜人员｜13800000000');await page.keyboard.press('Escape');await pick(page,d,'仓管员','仓管员｜人员｜13800000000')
  await d.locator('.line-toolbar').getByRole('button',{name:'添加',exact:true}).click();const line=page.getByRole('dialog',{name:'物料明细',exact:true})
- await pick(page,line,'原材料','RAW-001 / 铱粉料 / 原料规格');await line.getByLabel('实测净重(g)',{exact:true}).fill('10');await pick(page,line,'客户公司名称','客户公司 / 客户')
+ await pick(page,line,'原材料','RAW-001 / 铱粉料 / 原料规格');await line.getByLabel('实测净重(g)',{exact:true}).fill('10');await pick(page,line,'客户名称','客户 / 客户公司')
  await expect(line).not.toContainText('数量');await line.getByRole('button',{name:'确认',exact:true}).click();await expect(line).not.toBeVisible();await d.getByRole('button',{name:'确认',exact:true}).click()
  await expect.poll(()=>s.posts.length).toBe(1);expect(s.posts[0].lines[0]).toMatchObject({customerId:'C',customerVersion:3,quantity:0,organization:'客户公司'})
 })

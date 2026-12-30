@@ -22,7 +22,7 @@
   <template v-if="form.finishProcessing"><el-form-item label="确认损耗（g）" required><el-input v-model="form.confirmedLossWeight" aria-label="确认损耗（g）" inputmode="decimal"/></el-form-item><el-form-item label="结束核对说明" :required="Number(form.confirmedLossWeight)>0"><el-input v-model="form.finishReason" maxlength="500"/></el-form-item><el-form-item><el-checkbox v-model="form.physicalChecked">已核对所有产出、余料还库及损耗</el-checkbox></el-form-item></template>
   <el-alert v-if="overPlan" title="本次成品入库后将超过工单计划，请核对实际产出；系统仍按复验通过的实际数量登记。" type="warning" :closable="false"/>
  </template>
- <el-form-item v-if="['RAW_OUT','PRODUCT_OUT','SEMI_OUT'].includes(form.type)" label="提料客户" required><el-select aria-label="提料客户" :model-value="form.customerId" @change="changeCustomer" :disabled="form.type==='RAW_OUT'&&!!form.orderId"><el-option v-for="c in state.customers" :key="c.id" :value="c.id" :label="c.companyName||c.name"/></el-select></el-form-item>
+ <el-form-item v-if="['RAW_OUT','PRODUCT_OUT','SEMI_OUT'].includes(form.type)" label="提料客户" required><el-select aria-label="提料客户" :model-value="form.customerId" @change="changeCustomer" :disabled="form.type==='RAW_OUT'&&!!form.orderId"><el-option v-for="c in state.customers" :key="c.id" :value="c.id" :label="c.name||c.companyName"/></el-select></el-form-item>
  <el-form-item v-if="productionRelated&&selectedExecution&&!(form.type==='PRODUCTION_OUT'&&form.executionMode==='NEW')" label="批次加工人员"><el-input :model-value="selectedExecution.processorName||'人员资料不可用'" aria-label="批次加工人员" readonly/></el-form-item>
  <el-form-item label="指定复验人员" required :error="reviewerProblem"><el-select v-model="form.reviewerId" :no-data-text="form.type==='PRODUCTION_OUT'?'请先选择具备实领确认权限的加工人员':'本厂暂无具备对应复验权限的启用人员'" aria-label="指定复验人员" filterable @visible-change="v=>v&&refreshOptions()"><el-option v-if="form.reviewerId&&!reviewers.some(p=>String(p.id)===String(form.reviewerId))" :value="String(form.reviewerId)" :label="selectedReviewerName" disabled/><el-option v-for="p in reviewers" :key="p.id" :label="p.name||p.nickName" :value="p.id"/></el-select></el-form-item>
  <el-form-item label="仓库/库房" v-if="kind!=='REVERSE'" required><el-select :model-value="singleWarehouse?form.warehouseIds[0]||'':form.warehouseIds" :multiple="!singleWarehouse" aria-label="仓库/库房" @change="changeWarehouses"><el-option v-for="w in state.warehouses" :key="w.id" :label="w.name" :value="w.id"/></el-select></el-form-item>
@@ -51,7 +51,7 @@ const inboundOwner=ref('0')
 function inboundOwnerName(ownerId:string){
  if(String(ownerId)==='0')return '工厂自有'
  const customer=state.customers.find(row=>String(row.id)===String(ownerId))
- return customer?.companyName||customer?.name||ownerId||'—'
+ return customer?.name||customer?.companyName||ownerId||'—'
 }
 let initial='',epoch=0,submitAfter=false,action='save'
 const operation=useOperation(base,context,async data=>{if(action==='save'){Object.assign(form.value,data);savedExecutionId.value=String(form.value.executionId||'');initial=JSON.stringify(form.value);if(submitAfter){setTimeout(()=>{if(visible.value)void submit()},0);return}}if(action==='submit')reservations.bound();else{try{await reservations.release()}catch(e){error.value='草稿已保存，但库存占用释放尚未完成：'+message(e);return}}visible.value=false;window.dispatchEvent(new Event('storage-documents-changed'));emit('saved');ElMessage.success(action==='submit'?'已提交复验':'草稿已保存')})

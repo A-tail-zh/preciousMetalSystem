@@ -1,6 +1,6 @@
 <template>
  <section class="quotation-detail">
-  <div class="document-heading"><div><strong>报价单号：{{quote.quoteNo}}</strong><p>所属工厂：{{quote.factoryName}}　保存时间：{{quote.createTime}}</p></div><el-button type="primary" @click="$emit('download',quote)">下载报价单</el-button></div>
+  <div class="document-heading"><div><strong>报价单号：{{quote.quoteNo}}</strong><p>所属工厂：{{quote.factoryName}}　保存时间：{{quote.createTime}}</p><p v-if="quote.productionCycle||quote.metalPriceValidity">所需加工周期：{{quote.productionCycle||'—'}}　金属报价时效：{{quote.metalPriceValidity||'—'}}</p></div><el-button type="primary" @click="$emit('download',quote)">下载报价单</el-button></div>
   <article v-for="(item,index) in quote.items" :key="index" class="saved-item">
    <h4>商品 {{index+1}}：{{item.category}}　{{item.processingTypeName??''}}　数量：{{item.quantity}}</h4>
    <div class="item-body"><div><dl>

@@ -35,7 +35,7 @@
       <template v-if="mode==='start'">
        <h3>未处理料领料</h3>
        <div v-for="(r,i) in inputs" :key="i" class="acid-line">
-        <el-select fit-input-width popper-class="acid-wash-options" v-model="r.inventoryId" filterable :aria-label="'未处理料来源'+(i+1)"><el-option v-for="s in options.stocks" :key="s.id" :value="s.id" :label="`${s.warehouseName} / ${s.code} / ${s.customerCompanyName} / 账面 ${decimalText(s.netWeight)} g / 占用 ${decimalText(s.reservedWeight)} g / 可领 ${decimalText(s.availableWeight)} g`"/></el-select>
+        <el-select fit-input-width popper-class="acid-wash-options" v-model="r.inventoryId" filterable :aria-label="'未处理料来源'+(i+1)"><el-option v-for="s in options.stocks" :key="s.id" :value="s.id" :label="`${s.warehouseName} / ${s.code} / ${s.customerName||s.customerCompanyName||s.organization||'—'} / 账面 ${decimalText(s.netWeight)} g / 占用 ${decimalText(s.reservedWeight)} g / 可领 ${decimalText(s.availableWeight)} g`"/></el-select>
         <BusinessDecimalInput v-model="r.netWeight" :aria-label="'领料净重'+(i+1)" placeholder="领料净重（g）"/>
         <el-button type="danger" link @click="inputs.splice(i,1)">移除</el-button>
        </div>

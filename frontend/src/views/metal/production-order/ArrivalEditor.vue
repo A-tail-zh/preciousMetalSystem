@@ -46,7 +46,7 @@
 import {computed,ref,watch} from 'vue';import request from '@/utils/request';import useUserStore from '@/store/modules/user';import {roundDecimal,optionalPurityValid,purityError} from '@/utils/business-decimal';import {message,type Row} from '../storage-live/client'
 const props=defineProps<{modelValue:any[];factoryId:string;savedRows?:Row[];shortage?:boolean;disabled?:boolean;viewHistory?:boolean}>(),emit=defineEmits<{'update:modelValue':[any[]];total:[string]}>(),user=useUserStore(),materials=ref<Row[]>([]),warehouses=ref<Row[]>([]),people=ref<Row[]>([]),loading=ref(false),error=ref('');let epoch=0
 const materialForms:Record<string,string>={POWDER:'粉状',UNTREATED:'未处理料',METAL:'金属料'}
-const arrivalFormError=computed(()=>props.shortage?'请选择本厂有效物料':'客户来料仅允许粉状或未处理料，请重新选择')
+const arrivalFormError=computed(()=>'请选择本厂有效物料')
 function recordKey(row:Row){
   const weight=String(row.netWeight??'')
   if(!/^\d{1,14}(\.\d{1,2})?$/.test(weight))return ''

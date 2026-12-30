@@ -61,7 +61,7 @@ test('QR-02 refresh failure retains saved snapshot and download; unchanged recov
  await page.clock.install();const s=await setup(page);await fill(page);await calculate(page);await expect(total(page)).toContainText('42.00')
  s.state.contextFailure=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(warning(page)).toBeVisible()
  await expect(total(page)).toContainText('42.00');await expect(page.locator('.quote-results')).toContainText('QT-REVIEW-1');await expect(page.getByRole('button',{name:'开始计算',exact:true})).toBeDisabled()
- const download=page.waitForEvent('download');await page.locator('.quote-results').getByRole('button',{name:'下载报价单',exact:true}).click();expect((await download).suggestedFilename()).toBe('QT-REVIEW-1.xlsx')
+ const download=page.waitForEvent('download');await page.locator('.quote-results').getByRole('button',{name:'下载报价单',exact:true}).click();expect((await download).suggestedFilename()).toBe('QT-REVIEW-1.doc')
  s.state.contextFailure=false;await page.clock.fastForward(15000);await expect(warning(page)).toHaveCount(0);await expect(page.getByRole('button',{name:'开始计算',exact:true})).toBeEnabled();await expect(total(page)).toContainText('42.00')
  await page.clock.fastForward(30000);expect(s.calls).toHaveLength(1);expect(s.documents).toHaveLength(1);expect(s.errors).toEqual([])
 })

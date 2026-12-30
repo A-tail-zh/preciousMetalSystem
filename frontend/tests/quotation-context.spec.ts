@@ -46,7 +46,7 @@ test('late context from previous factory cannot replace the current metals',asyn
 
 test('admin explicitly chooses a factory and calculation saves the frozen quote in one request',async({page})=>{
  const state=await setup(page,{single:true});await expect(page.getByRole('button',{name:'开始计算',exact:true})).toBeDisabled();await factory(page);await goods(page);await calculate(page);await expect(result(page)).toContainText('QT1');expect(state.saves[0].factoryId).toBe('11');await expect(page.getByRole('button',{name:'保存报价单',exact:true})).toHaveCount(0)
- const download=page.waitForEvent('download');await result(page).getByRole('button',{name:'下载报价单',exact:true}).click();expect((await download).suggestedFilename()).toBe('QT1.xlsx')
+ const download=page.waitForEvent('download');await result(page).getByRole('button',{name:'下载报价单',exact:true}).click();expect((await download).suggestedFilename()).toBe('QT1.doc')
 })
 test('staff factory is automatically fixed and list-only permission cannot save',async({page})=>{
  await setup(page,{admin:false,save:false});await expect(page.getByRole('textbox',{name:'所属工厂',exact:true})).toHaveValue('工厂A');await expect(page.getByRole('combobox',{name:'所属工厂',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'开始计算',exact:true})).toBeDisabled()

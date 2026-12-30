@@ -82,7 +82,7 @@ const showQuantity=(line:Row)=>pieceLine(line)||!raw(line)||line.line.referenceQ
 function personName(name:unknown,deleted:unknown){return String(name??'').trim()||(String(deleted)==='2'?'账号已删除':'历史未记录姓名')}
 function keeperName(group:Row){return group.keeperName||(group.keeperId?'历史未记录姓名':'尚未指定')}
 function weightEvidence(value:unknown){return value==null?'未填写':decimalText(value)+' g'}
-function ownership(row:Row){return (row.line.materialOwnership||row.stock?.materialOwnership)==='FACTORY'?'工厂自有':row.line.organization||row.line.customerCompanyName||row.stock?.customerCompanyName||'历史未记录归属'}
+function ownership(row:Row){return (row.line.materialOwnership||row.stock?.materialOwnership)==='FACTORY'?'工厂自有':row.line.customerName||row.stock?.customerName||row.line.organization||row.line.customerCompanyName||row.stock?.customerCompanyName||'历史未记录归属'}
 function historyMaterial(id:unknown){for(const g of [...(info.value?.groups??[]),...(info.value?.revisions??[])]){const line=g.lines.find((l:Row)=>String(l.id)===String(id));if(line)return line.line.code||line.stock?.code||'历史未记录编码'}return '历史未记录物料'}
 function acceptanceHint(group:Row){
  const status=info.value?.status

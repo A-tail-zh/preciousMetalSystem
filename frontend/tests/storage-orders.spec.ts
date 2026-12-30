@@ -13,7 +13,7 @@ async function addLine(page:Page,dialog:Locator,{pieces=false,customer=false}={}
  await dialog.getByRole('button',{name:'添加物料',exact:true}).click();const line=page.getByRole('dialog',{name:'物料明细',exact:true})
  await select(page,line,'库存物料',/M001|P001/);await line.getByRole('textbox',{name:'实测净重（g）',exact:true}).fill('10.25')
  if(pieces)await line.getByRole('textbox',{name:'数量（件）',exact:true}).fill('2')
- if(customer){await select(page,line,'材料归属','客户的料');await line.getByRole('button',{name:'添加客户',exact:true}).click();const c=page.getByRole('dialog',{name:'添加预览客户',exact:true});for(const [name,value]of [['客户名称','临时演示客户'],['客户公司名称','本地测试公司'],['客户地址','演示地址'],['联络人名称','测试联系人'],['联络人电话','13900000000']])await c.getByRole('textbox',{name:'新增'+name,exact:true}).fill(value);await c.getByRole('button',{name:'保存预览客户',exact:true}).click();await expect(line).toContainText('本地测试公司')}
+ if(customer){await select(page,line,'材料归属','客户的料');await line.getByRole('button',{name:'添加客户',exact:true}).click();const c=page.getByRole('dialog',{name:'添加预览客户',exact:true});for(const [name,value]of [['客户名称','临时演示客户'],['客户公司名称','本地测试公司'],['客户地址','演示地址'],['联络人名称','测试联系人'],['联络人电话','13900000000']])await c.getByRole('textbox',{name:'新增'+name,exact:true}).fill(value);await c.getByRole('button',{name:'保存预览客户',exact:true}).click();await expect(line).toContainText('临时演示客户')}
  await line.getByRole('button',{name:'确认',exact:true}).click();await expect(line).not.toBeVisible()
 }
 async function production(page:Page,dialog:Locator,weight=false){await select(page,dialog,'生产工单',weight?'PREVIEW-GD-2':'PREVIEW-GD-1');await select(page,dialog,'产品明细',weight?/P002/:/P001/);await select(page,dialog,'工序',weight?'压制（按重量）':'压制（按件）')}

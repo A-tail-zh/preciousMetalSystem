@@ -156,7 +156,7 @@ public class DashboardService {
     public Map<String, Object> saveQuotation(QuotationSaveRequest input, java.util.function.Supplier<List<Map<String, Object>>> priceItems) {
         scope.lockFactories(List.of(input.factoryId()));
         long actor=SecurityUtils.getUserId();
-        String canonical="v3:"+JSON.toJSONString(Arrays.asList(input.factoryId(),input.items().stream().map(i->Arrays.asList(i.category(),i.metalTypeId(),i.productType(),i.quantity(),new TreeMap<>(i.dimensions()),i.processingType(),i.lossRate(),i.weight(),i.feeUnit(),i.processingPrice(),i.metalPrice(),i.advanceWeight())).toList()));
+        String canonical="v4:"+JSON.toJSONString(Arrays.asList(input.factoryId(),input.productionCycle().strip(),input.metalPriceValidity().strip(),input.items().stream().map(i->Arrays.asList(i.category(),i.metalTypeId(),i.productType(),i.quantity(),new TreeMap<>(i.dimensions()),i.processingType(),i.lossRate(),i.weight(),i.feeUnit(),i.processingPrice(),i.metalPrice(),i.advanceWeight())).toList()));
         String fingerprint=hash(canonical.getBytes(StandardCharsets.UTF_8));
         var mappings=jdbc.queryForList("SELECT quote_id,request_hash,request_actor FROM metal_quotation_request WHERE request_id=?",input.requestId());
         if(!mappings.isEmpty())return replay(mappings.get(0),fingerprint,actor);
@@ -172,7 +172,7 @@ public class DashboardService {
         // Timestamps are not business inputs: exclude them from the long-lived reuse signature.
         List<Map<String,Object>> signing=new ArrayList<>();
         for(var item:items){var value=new LinkedHashMap<>(item);for(String key:List.of("rule","volumeRule")){var rule=new TreeMap<String,Object>((Map<String,Object>)item.get(key));rule.remove("updateTime");value.put(key,rule);}signing.add(value);}
-        String content=hash(JSON.toJSONBytes(canonical(signing)));
+        String content=hash(JSON.toJSONBytes(canonical(List.of(input.productionCycle().strip(),input.metalPriceValidity().strip(),signing))));
         var same=jdbc.queryForList("SELECT quote_id FROM metal_saved_quotation WHERE factory_id=? AND request_actor=? AND content_hash=?",input.factoryId(),actor,content);
         long id;boolean reused=!same.isEmpty();
         if(reused)id=((Number)same.get(0).get("quote_id")).longValue();
@@ -182,7 +182,7 @@ public class DashboardService {
             String factory=jdbc.queryForObject("SELECT factory_name FROM metal_factory WHERE factory_id=?",String.class,input.factoryId());
             String categories=items.stream().map(i->i.get("category").toString()).distinct().collect(java.util.stream.Collectors.joining("、"));
             if(categories.length()>1000)throw new ServiceException("报价商品类别汇总超过1000字符，请减少商品种类");
-            jdbc.update("INSERT INTO metal_saved_quotation(quote_no,request_id,request_hash,request_actor,factory_id,category_labels,item_snapshot,total_price,rule_version,snapshot_version,factory_name_snapshot,content_hash) VALUES(?,?,?,?,?,?,?,?,0,2,?,?)",nextQuote(),input.requestId(),fingerprint,actor,input.factoryId(),categories,JSON.toJSONString(items),total,factory,content);
+            jdbc.update("INSERT INTO metal_saved_quotation(quote_no,request_id,request_hash,request_actor,factory_id,category_labels,item_snapshot,total_price,rule_version,snapshot_version,factory_name_snapshot,content_hash,production_cycle,metal_price_validity) VALUES(?,?,?,?,?,?,?,?,0,2,?,?,?,?)",nextQuote(),input.requestId(),fingerprint,actor,input.factoryId(),categories,JSON.toJSONString(items),total,factory,content,input.productionCycle().strip(),input.metalPriceValidity().strip());
             id=jdbc.queryForObject("SELECT quote_id FROM metal_saved_quotation WHERE request_id=?",Long.class,input.requestId());
             for(int index=0;index<items.size();index++)jdbc.update("INSERT INTO metal_quotation_image(quote_id,item_index,image_png,image_hash,renderer_version) VALUES(?,?,?,?,?)",id,index+1,pictures.get(index),items.get(index).get("imageHash"),QuotationDiagram.VERSION);
         }
@@ -216,13 +216,15 @@ public class DashboardService {
         return quote;
     }
     public Map<String, Object> quotation(Long id) {
-        var values = data("SELECT CAST(quote_id AS CHAR) id,quote_no quoteNo,CAST(factory_id AS CHAR) factoryId,category_labels categories,CAST(total_price AS CHAR) totalPrice,CAST(item_snapshot AS CHAR) items,rule_version ruleVersion,snapshot_version snapshotVersion,factory_name_snapshot factoryName,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') createTime FROM metal_saved_quotation WHERE quote_id=?", id);
+        var values = data("SELECT CAST(quote_id AS CHAR) id,quote_no quoteNo,CAST(factory_id AS CHAR) factoryId,category_labels categories,CAST(total_price AS CHAR) totalPrice,CAST(item_snapshot AS CHAR) items,rule_version ruleVersion,snapshot_version snapshotVersion,factory_name_snapshot factoryName,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') createTime,production_cycle productionCycle,metal_price_validity metalPriceValidity FROM metal_saved_quotation WHERE quote_id=?", id);
         if (values.isEmpty()) throw new ServiceException("报价单不存在");
         var result = new LinkedHashMap<>(values.get(0));
         scope.check(Long.valueOf(result.get("factoryId").toString()));
         result.put("items", JSON.parseArray(result.get("items").toString()));
         result.put("totalPrice",BusinessDecimal.display(result.get("totalPrice")));
         if(result.get("factoryName")==null)throw new ServiceException("报价单工厂快照缺失");
+        if(result.get("productionCycle")==null||result.get("productionCycle").toString().isBlank())result.put("productionCycle","30个工作日");
+        if(result.get("metalPriceValidity")==null||result.get("metalPriceValidity").toString().isBlank())result.put("metalPriceValidity","24小时");
         return result;
     }
 

@@ -11,10 +11,10 @@ import java.util.*;import java.io.*;import java.time.*;import java.time.format.D
  public long inventory(InventoryListQuery query,OutputStream output)throws IOException{
   queries.inventory(query);if(query.getFilter()==null)throw new com.ruoyi.common.exception.ServiceException("请先选择库存分类再导出");
   var book=new SXSSFWorkbook(100);try(book){book.setCompressTempFiles(true);Column[] columns=switch(query.getFilter()){
-   case "RAW"->new Column[]{c("code","物料编码"),c("materialType","物料类型"),c("specification","规格型号"),c("customerCompanyName","客户公司名称"),c("netWeight","净重（g）")};
+   case "RAW"->new Column[]{c("code","物料编码"),c("materialType","物料类型"),c("specification","规格型号"),c("customerName","客户名称"),c("netWeight","净重（g）")};
    case "SEMI"->new Column[]{c("customerName","客户名称"),c("name","产品名称"),c("productType","产品类型"),c("metalTypeName","金属类型"),c("sourceProcessName","来源工序"),c("netWeight","净重（g）"),c("quantityDisplay","数量 / 参考")};
-   default->new Column[]{c("name","产品名称"),c("productType","产品类型"),c("metalTypeName","金属类型"),c("specification","规格型号"),c("quantityDisplay","数量"),c("customerCompanyName","客户公司名称")};};
-   var writer=new Writer(book,"库存",columns);long count=0;for(long offset=0;;offset+=1000){var rows=warehouse.inventoryRows(query,1000,offset);for(var row:rows){row.put("quantityDisplay","WEIGHT".equals(row.get("measurementMode"))?"参考："+(Boolean.FALSE.equals(row.get("referenceComplete"))?"未完整记录":Objects.toString(row.get("referenceQuantity"),"未记录")):row.get("quantity"));if(row.get("customerCompanyName")==null)row.put("customerCompanyName",row.get("customerId")==null?"未关联客户":"历史未记录");writer.add(row);}count+=rows.size();if(rows.size()<1000)break;}book.write(output);return count;
+   default->new Column[]{c("name","产品名称"),c("productType","产品类型"),c("metalTypeName","金属类型"),c("specification","规格型号"),c("quantityDisplay","数量"),c("customerName","客户名称")};};
+   var writer=new Writer(book,"库存",columns);long count=0;for(long offset=0;;offset+=1000){var rows=warehouse.inventoryRows(query,1000,offset);for(var row:rows){row.put("quantityDisplay","WEIGHT".equals(row.get("measurementMode"))?"参考："+(Boolean.FALSE.equals(row.get("referenceComplete"))?"未完整记录":Objects.toString(row.get("referenceQuantity"),"未记录")):row.get("quantity"));if("工厂自有".equals(row.get("customerCompanyName"))||"FACTORY".equals(row.get("materialOwnership")))row.put("customerName","工厂自有");else if(row.get("customerName")==null||row.get("customerName").toString().isBlank())row.put("customerName",row.get("customerId")==null?"未关联客户":Objects.toString(row.get("customerCompanyName"),"历史未记录"));writer.add(row);}count+=rows.size();if(rows.size()<1000)break;}book.write(output);return count;
   }finally{book.dispose();}
  }
  @Transactional(isolation=Isolation.REPEATABLE_READ,rollbackFor=Exception.class)
